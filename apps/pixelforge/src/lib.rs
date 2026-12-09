@@ -123,7 +123,7 @@ impl App {
                 composite(s, *frame, Some(&layers))
             }
             Doc::Map { m, ts, top_level, hide_roofs } => {
-                render_map(m, ts, &RenderOptions { top_level: Some(*top_level), hide_roofs: *hide_roofs })
+                render_map(m, ts, &RenderOptions { top_level: Some(*top_level), hide_roofs: *hide_roofs, ..Default::default() })
             }
         }
     }
