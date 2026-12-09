@@ -1,0 +1,13 @@
+[package]
+name = "pixelforge-render"
+description = "Compositing sprites and drawing tilemaps (orthogonal and isometric) to RGBA images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pixelforge-core.workspace = true
+png.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

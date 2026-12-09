@@ -1,0 +1,62 @@
+[
+ {
+  "file": "sprite_fantasy_terrain_f0.png",
+  "kind": "sprite",
+  "name": "fantasy_terrain",
+  "frame": 0
+ },
+ {
+  "file": "sprite_grass_tiles_f0.png",
+  "kind": "sprite",
+  "name": "grass_tiles",
+  "frame": 0
+ },
+ {
+  "file": "sprite_hero_f0.png",
+  "kind": "sprite",
+  "name": "hero",
+  "frame": 0
+ },
+ {
+  "file": "sprite_iso_base_f0.png",
+  "kind": "sprite",
+  "name": "iso_base",
+  "frame": 0
+ },
+ {
+  "file": "sprite_slime_f0.png",
+  "kind": "sprite",
+  "name": "slime",
+  "frame": 0
+ },
+ {
+  "file": "sprite_slime_f1.png",
+  "kind": "sprite",
+  "name": "slime",
+  "frame": 1
+ },
+ {
+  "file": "map_Meadow_top0.png",
+  "kind": "map",
+  "name": "Meadow",
+  "top_level": 0
+ },
+ {
+  "file": "map_base_top0.png",
+  "kind": "map",
+  "name": "base",
+  "top_level": 0
+ },
+ {
+  "file": "map_base_top1.png",
+  "kind": "map",
+  "name": "base",
+  "top_level": 1
+ },
+ {
+  "file": "map_fantasy_meadow_top0.png",
+  "kind": "map",
+  "name": "fantasy_meadow",
+  "top_level": 0
+ }
+]

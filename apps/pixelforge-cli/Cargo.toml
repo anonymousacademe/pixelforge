@@ -1,0 +1,11 @@
+[package]
+name = "pixelforge-cli"
+description = "pixelforge from the command line: list and render documents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pixelforge-core.workspace = true
+pixelforge-render.workspace = true
+clap = { version = "4", features = ["derive"] }
