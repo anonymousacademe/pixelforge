@@ -37,13 +37,13 @@ Keys (close to Aseprite's):
 
 | Crate | What |
 |---|---|
-| `crates/core` | Documents: sprites, palettes, tilesets, tilemaps; JSON load/save. No UI, no rendering. |
-| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels) to RGBA. |
+| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, cutaway, lint, palette ramps, templates, markers, Tiled export. No UI. |
+| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA. |
 | `apps/pixelforge` | The desktop app (egui). |
 | `apps/pixelforge-cli` | Command line: list, render. Will host batch export and the MCP server. |
 
-More crates arrive as the port proceeds (raster tools, tiles/autotiling, generators, lint,
-formats, a command registry shared by the UI, CLI and MCP server).
+Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, and
+the MCP server. Next: map editing in the app and a game-ready export for LÖVE.
 
 ## Tests
 
@@ -55,6 +55,8 @@ cargo test
 - `crates/render/tests/golden.rs`: renders must match the Python version **pixel for pixel**.
   The reference images in `tests/golden/` come from `reference/make_golden.py`; regenerate with
   `uv run --project ../pixel_art_generator python reference/make_golden.py` after adding cases.
+- `crates/*/tests/{autotile,walls,lighting,lint_export}.rs`: each ported module against
+  Python outputs in `tests/golden_<area>/`, made by `reference/golden_<area>.py` (same command).
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
 - `apps/pixelforge/tests/edit.rs`: draws with the mouse off-screen, undoes, redoes and saves,
