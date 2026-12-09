@@ -1,55 +1,126 @@
-//! pixelforge desktop app. For now a viewer: browse a workspace, look at sprites (with
-//! animation playback) and maps (with levels), and see edits made elsewhere live.
-//! The window lives in main.rs; this library is the app itself, so tests can drive it.
+//! pixelforge desktop app: browse a workspace, draw and animate sprites, view maps (with
+//! levels), and see edits made elsewhere live. The window lives in main.rs; this library is
+//! the app itself, so tests can drive it.
 
 mod canvas;
+pub mod editor;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use eframe::egui::{self, Color32, ColorImage, Key, RichText, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, RichText, TextureHandle, TextureOptions};
+use editor::{Editor, Tool};
+use pixelforge_core::color::{grid_char, to_hex};
 use pixelforge_core::workspace::{self, DocEntry, DocKind};
 use pixelforge_core::{Orientation, Sprite, Tilemap};
 use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
-enum Doc {
-    Sprite { s: Sprite, frame: usize, playing: bool, elapsed: f64, shown: Vec<bool> },
+pub enum Doc {
+    Sprite { s: Sprite, frame: usize, playing: bool, elapsed: f64, shown: Vec<bool>, ed: Box<Editor> },
     Map { m: Tilemap, ts: Sprite, top_level: usize, hide_roofs: bool },
 }
 
-struct Open {
-    entry: DocEntry,
-    doc: Doc,
+pub struct Open {
+    pub entry: DocEntry,
+    pub doc: Doc,
     /// Files this view depends on (a map and its tileset) and when they last changed.
     watched: Vec<(PathBuf, Option<SystemTime>)>,
     texture: Option<TextureHandle>,
     dirty: bool,
 }
 
+impl Open {
+    pub fn unsaved(&self) -> bool {
+        matches!(&self.doc, Doc::Sprite { ed, .. } if ed.unsaved)
+    }
+
+    fn rewatch(&mut self) {
+        for (p, t) in &mut self.watched {
+            *t = modified(p);
+        }
+    }
+}
+
+/// Something the user asked for that would throw away unsaved edits.
+#[derive(Clone)]
+enum Pending {
+    Open(DocEntry),
+    Folder(PathBuf),
+    Revert,
+    Quit,
+}
+
 pub struct App {
     dir: Option<PathBuf>,
     pub docs: Vec<DocEntry>,
     last_check: f64,
-    open: Option<Open>,
+    pub open: Option<Open>,
     view: canvas::View,
     grid: bool,
     checker: TextureHandle,
-    status: String,
+    pub status: String,
+    pending: Option<Pending>,
+    quitting: bool,
+    title: String,
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
+fn color32([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, dir: Option<PathBuf>) -> App {
         let (a, b) = (Color32::from_gray(204), Color32::from_gray(160));
         let checker = ctx.load_texture("checker", ColorImage::new([2, 2], vec![a, b, b, a]), TextureOptions::NEAREST_REPEAT);
-        let mut app = App { dir: None, docs: vec![], last_check: 0.0, open: None, view: Default::default(), grid: true, checker, status: String::new() };
+        let mut app = App {
+            dir: None,
+            docs: vec![],
+            last_check: 0.0,
+            open: None,
+            view: Default::default(),
+            grid: true,
+            checker,
+            status: String::new(),
+            pending: None,
+            quitting: false,
+            title: String::new(),
+        };
         if let Some(d) = dir {
             app.set_dir(d);
         }
         app
+    }
+
+    fn unsaved(&self) -> bool {
+        self.open.as_ref().is_some_and(Open::unsaved)
+    }
+
+    /// Do `p` now, or ask first if it would lose unsaved edits.
+    fn request(&mut self, p: Pending) {
+        if self.unsaved() {
+            self.pending = Some(p);
+        } else {
+            self.perform(p);
+        }
+    }
+
+    fn perform(&mut self, p: Pending) {
+        match p {
+            Pending::Open(e) => self.open_doc(e, false),
+            Pending::Folder(d) => self.set_dir(d),
+            Pending::Revert => {
+                if let Some(e) = self.open.as_ref().map(|o| o.entry.clone()) {
+                    self.open = None;
+                    self.open_doc(e, false);
+                    self.status = "Reverted to the saved file".into();
+                }
+            }
+            Pending::Quit => self.quitting = true,
+        }
     }
 
     fn set_dir(&mut self, dir: PathBuf) {
@@ -61,24 +132,26 @@ impl App {
     }
 
     pub fn open_doc(&mut self, entry: DocEntry, keep_view: bool) {
-        let dir = self.dir.clone().unwrap();
+        let Some(dir) = self.dir.clone() else { return };
         let prev = self.open.take();
         let result = match entry.kind {
             DocKind::Sprite => Sprite::load(&entry.path).map(|s| {
-                // Keep the frame and layer toggles when the same sprite reloads.
-                let (frame, playing, shown) = match prev.as_ref().map(|o| &o.doc) {
-                    Some(Doc::Sprite { s: old, frame, playing, shown, .. }) if keep_view && old.layers.len() == s.layers.len() => {
-                        ((*frame).min(s.frame_count() - 1), *playing, shown.clone())
+                // Keep the frame, layer toggles and tool when the same sprite reloads.
+                let mut ed = Box::new(Editor::new(&s));
+                let (frame, playing, shown) = match prev.map(|o| o.doc) {
+                    Some(Doc::Sprite { s: old, frame, playing, shown, ed: old_ed, .. }) if keep_view && old.layers.len() == s.layers.len() => {
+                        ed.keep_tools(&old_ed, &s);
+                        (frame.min(s.frame_count() - 1), playing, shown)
                     }
                     _ => (0, false, s.layers.iter().map(|l| l.visible).collect()),
                 };
-                (Doc::Sprite { s, frame, playing, elapsed: 0.0, shown }, vec![entry.path.clone()])
+                (Doc::Sprite { s, frame, playing, elapsed: 0.0, shown, ed }, vec![entry.path.clone()])
             }),
             DocKind::Map => Tilemap::load(&entry.path).and_then(|m| {
                 let ts_path = workspace::sprite_path(&dir, &m.tileset);
                 let ts = Sprite::load(&ts_path)?;
-                let (top_level, hide_roofs) = match prev.as_ref().map(|o| &o.doc) {
-                    Some(Doc::Map { top_level, hide_roofs, .. }) if keep_view => ((*top_level).min(m.level_count() - 1), *hide_roofs),
+                let (top_level, hide_roofs) = match prev.map(|o| o.doc) {
+                    Some(Doc::Map { top_level, hide_roofs, .. }) if keep_view => (top_level.min(m.level_count() - 1), hide_roofs),
                     _ => (m.level_count() - 1, false),
                 };
                 Ok((Doc::Map { m, ts, top_level, hide_roofs }, vec![entry.path.clone(), ts_path]))
@@ -90,9 +163,22 @@ impl App {
                     self.view = canvas::View::default();
                 }
                 let watched = files.into_iter().map(|p| (modified(&p), p)).map(|(t, p)| (p, t)).collect();
-                self.open = Some(Open { entry, doc, watched, texture: prev.and_then(|o| o.texture), dirty: true });
+                self.open = Some(Open { entry, doc, watched, texture: None, dirty: true });
             }
             Err(e) => self.status = format!("Couldn't open {}: {e}", entry.name),
+        }
+    }
+
+    pub fn save(&mut self) {
+        let Some(o) = &mut self.open else { return };
+        let Doc::Sprite { s, ed, .. } = &mut o.doc else { return };
+        match s.save(&o.entry.path) {
+            Ok(()) => {
+                ed.unsaved = false;
+                self.status = format!("Saved {}", o.entry.path.display());
+                o.rewatch();
+            }
+            Err(e) => self.status = format!("Couldn't save {}: {e}", o.entry.name),
         }
     }
 
@@ -107,15 +193,22 @@ impl App {
         if docs.iter().map(|d| (&d.name, d.kind)).ne(self.docs.iter().map(|d| (&d.name, d.kind))) {
             self.docs = docs;
         }
-        if let Some(o) = &self.open
-            && o.watched.iter().any(|(p, t)| modified(p) != *t)
-        {
-            let entry = o.entry.clone();
-            self.open_doc(entry, true);
-            self.status = format!("Reloaded {} (changed on disk)", self.open.as_ref().map_or("", |o| o.entry.name.as_str()));
+        let Some(o) = &mut self.open else { return };
+        if !o.watched.iter().any(|(p, t)| modified(p) != *t) {
+            return;
         }
+        if o.unsaved() {
+            // Don't throw away edits made here; say so once.
+            o.rewatch();
+            self.status = format!("{} changed on disk. You have unsaved edits: Save keeps yours, Revert loads the file.", o.entry.name);
+            return;
+        }
+        let entry = o.entry.clone();
+        self.open_doc(entry, true);
+        self.status = format!("Reloaded {} (changed on disk)", self.open.as_ref().map_or("", |o| o.entry.name.as_str()));
     }
 
+    #[allow(clippy::needless_update)] // more render options are on the way
     fn render(o: &Open) -> Image {
         match &o.doc {
             Doc::Sprite { s, frame, shown, .. } => {
@@ -123,9 +216,16 @@ impl App {
                 composite(s, *frame, Some(&layers))
             }
             Doc::Map { m, ts, top_level, hide_roofs } => {
-                render_map(m, ts, &RenderOptions { top_level: Some(*top_level), hide_roofs: *hide_roofs })
+                render_map(m, ts, &RenderOptions { top_level: Some(*top_level), hide_roofs: *hide_roofs, ..Default::default() })
             }
         }
+    }
+
+    fn refresh(o: &mut Open, tex: &TextureHandle) {
+        let img = Self::render(o);
+        let mut tex = tex.clone();
+        tex.set(ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.data), TextureOptions::NEAREST);
+        o.dirty = false;
     }
 
     fn files_panel(&mut self, ui: &mut egui::Ui) {
@@ -135,7 +235,7 @@ impl App {
             if ui.button("Open folder…").clicked()
                 && let Some(d) = rfd::FileDialog::new().pick_folder()
             {
-                self.set_dir(d);
+                self.request(Pending::Folder(d));
             }
         });
         if let Some(d) = &self.dir {
@@ -143,13 +243,17 @@ impl App {
         }
         ui.separator();
         let mut pick = None;
+        let unsaved = self.unsaved();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (kind, title) in [(DocKind::Sprite, "Sprites"), (DocKind::Map, "Maps")] {
                 ui.label(RichText::new(title).strong());
                 for d in self.docs.iter().filter(|d| d.kind == kind) {
                     let selected = self.open.as_ref().is_some_and(|o| o.entry.kind == kind && o.entry.name == d.name);
-                    let label = if d.detail.is_empty() { d.name.clone() } else { format!("{}  ·  {}", d.name, d.detail) };
-                    if ui.selectable_label(selected, label).clicked() {
+                    let mut label = if d.detail.is_empty() { d.name.clone() } else { format!("{}  ·  {}", d.name, d.detail) };
+                    if selected && unsaved {
+                        label.push_str("  *");
+                    }
+                    if ui.selectable_label(selected, label).clicked() && !selected {
                         pick = Some(d.clone());
                     }
                 }
@@ -157,131 +261,145 @@ impl App {
             }
         });
         if let Some(d) = pick {
-            self.open_doc(d, false);
+            self.request(Pending::Open(d));
         }
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
+        let mut action = None;
+        let mut save = false;
         let Some(o) = &mut self.open else {
             ui.label("Nothing open");
             return;
         };
         let mut changed = false;
-        match &mut o.doc {
-            Doc::Sprite { s, frame, playing, shown, .. } => {
-                ui.heading(&s.name);
-                ui.label(format!("{} × {} px, {} colors", s.width, s.height, s.palette.len()));
-                if let Some([tw, th]) = s.tile_size {
-                    ui.label(format!("Tileset: {} tiles of {tw} × {th}", s.tile_count()));
-                }
-                ui.separator();
-                let n = s.frame_count();
-                if n > 1 {
-                    ui.label(RichText::new("Animation").strong());
+        let grid = &mut self.grid;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            match &mut o.doc {
+                Doc::Sprite { s, frame, playing, shown, ed, .. } => {
+                    ui.heading(&s.name);
+                    ui.label(format!("{} × {} px, {} colors", s.width, s.height, s.palette.len()));
+                    if let Some([tw, th]) = s.tile_size {
+                        ui.label(format!("Tileset: {} tiles of {tw} × {th}", s.tile_count()));
+                    }
                     ui.horizontal(|ui| {
-                        if ui.button(if *playing { "Pause" } else { "Play" }).clicked() {
-                            *playing = !*playing;
+                        if ui.add_enabled(ed.unsaved, egui::Button::new("Save")).on_hover_text("Ctrl+S").clicked() {
+                            save = true;
                         }
-                        ui.label(format!("{} ms", s.durations[*frame]));
+                        if ui.add_enabled(ed.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                            changed |= ed.undo(s);
+                        }
+                        if ui.add_enabled(ed.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+                            changed |= ed.redo(s);
+                        }
+                        if ed.unsaved && ui.button("Revert").clicked() {
+                            action = Some(Pending::Revert);
+                        }
                     });
-                    changed |= ui.add(egui::Slider::new(frame, 0..=n - 1).text("frame")).changed();
-                    for t in &s.tags {
-                        if ui.small_button(format!("{}  ({}–{})", t.name, t.start, t.end)).clicked() {
-                            *frame = t.start;
-                            changed = true;
+                    ui.separator();
+                    changed |= sprite_tools(ui, s, frame, playing, shown, ed);
+                }
+                Doc::Map { m, ts, top_level, hide_roofs } => {
+                    ui.heading(&m.name);
+                    ui.label(format!("{} × {} cells, tileset {}", m.cols, m.rows, ts.name));
+                    ui.label(format!("{:?}", m.orientation));
+                    ui.label(RichText::new("Map editing comes in a later phase; this view updates live.").small().weak());
+                    ui.separator();
+                    if m.level_count() > 1 {
+                        ui.label(RichText::new("Levels").strong());
+                        ui.label(RichText::new("Levels above the one shown are hidden").small().weak());
+                        for lv in (0..m.level_count()).rev() {
+                            changed |= ui.radio_value(top_level, lv, format!("Level {lv}")).changed();
                         }
+                        ui.separator();
                     }
-                    ui.separator();
-                }
-                ui.label(RichText::new("Layers").strong());
-                for (i, l) in s.layers.iter().enumerate().rev() {
-                    changed |= ui.checkbox(&mut shown[i], &l.name).changed();
-                }
-                ui.separator();
-                ui.label(RichText::new("Palette").strong());
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-                    for (i, c) in s.palette.iter().enumerate() {
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]));
-                        resp.on_hover_text(format!("{}  {}", pixelforge_core::color::grid_char(i as u8 + 1), pixelforge_core::color::to_hex(*c)));
+                    if m.orientation == Orientation::Orthogonal && ts.terrains.iter().any(|t| t.kind == "roof" || t.name.starts_with("roof")) {
+                        changed |= ui.checkbox(hide_roofs, "Hide roofs").changed();
                     }
-                });
-            }
-            Doc::Map { m, ts, top_level, hide_roofs } => {
-                ui.heading(&m.name);
-                ui.label(format!("{} × {} cells, tileset {}", m.cols, m.rows, ts.name));
-                ui.label(format!("{:?}", m.orientation));
-                ui.separator();
-                if m.level_count() > 1 {
-                    ui.label(RichText::new("Levels").strong());
-                    ui.label(RichText::new("Levels above the one shown are hidden").small().weak());
-                    for lv in (0..m.level_count()).rev() {
-                        changed |= ui.radio_value(top_level, lv, format!("Level {lv}")).changed();
+                    ui.label(RichText::new("Layers").strong());
+                    for l in m.level_layers(*top_level).iter().rev() {
+                        ui.label(format!("{}{}", l.name, if l.visible { "" } else { "  (hidden)" }));
                     }
-                    ui.separator();
-                }
-                if m.orientation == Orientation::Orthogonal && ts.terrains.iter().any(|t| t.kind == "roof" || t.name.starts_with("roof")) {
-                    changed |= ui.checkbox(hide_roofs, "Hide roofs").changed();
-                }
-                ui.label(RichText::new("Layers").strong());
-                for l in m.level_layers(*top_level).iter().rev() {
-                    ui.label(format!("{}{}", l.name, if l.visible { "" } else { "  (hidden)" }));
-                }
-                if !m.markers.is_empty() {
-                    ui.separator();
-                    ui.label(format!("{} markers", m.markers.len()));
+                    if !m.markers.is_empty() {
+                        ui.separator();
+                        ui.label(format!("{} markers", m.markers.len()));
+                    }
                 }
             }
-        }
+            ui.separator();
+            ui.checkbox(grid, "Pixel grid (Ctrl+G)");
+        });
         o.dirty |= changed;
-        ui.separator();
-        ui.checkbox(&mut self.grid, "Pixel grid (G)");
+        if save {
+            self.save();
+        }
+        if let Some(p) = action {
+            self.request(p);
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let pressed = |k| ctx.input(|i| i.key_pressed(k));
-        if pressed(Key::F) {
+        let cmd = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if cmd(Modifiers::COMMAND, Key::S) {
+            self.save();
+        }
+        if cmd(Modifiers::COMMAND, Key::G) {
+            self.grid = !self.grid;
+        }
+        let plain = |k: Key| ctx.input(|i| i.key_pressed(k) && !i.modifiers.command && !i.modifiers.alt);
+        if plain(Key::F) {
             self.view.fit = true;
         }
-        if pressed(Key::Num1) {
+        if plain(Key::Num1) {
             self.view.zoom = 1.0;
         }
-        if pressed(Key::Plus) || pressed(Key::Equals) {
+        if plain(Key::Plus) || plain(Key::Equals) {
             self.view.step(true);
         }
-        if pressed(Key::Minus) {
+        if plain(Key::Minus) {
             self.view.step(false);
-        }
-        if pressed(Key::G) {
-            self.grid = !self.grid;
         }
         let Some(o) = &mut self.open else { return };
         match &mut o.doc {
-            Doc::Sprite { s, frame, playing, .. } => {
+            Doc::Sprite { s, frame, playing, ed, .. } => {
+                if cmd(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || cmd(Modifiers::COMMAND, Key::Y) {
+                    o.dirty |= ed.redo(s);
+                }
+                if cmd(Modifiers::COMMAND, Key::Z) {
+                    o.dirty |= ed.undo(s);
+                }
                 let n = s.frame_count();
-                if pressed(Key::Space) {
+                *frame = (*frame).min(n - 1);
+                for t in Tool::ALL {
+                    if plain(Key::from_name(t.key()).expect("tool keys are letters")) {
+                        ed.tool = t;
+                    }
+                }
+                if plain(Key::X) {
+                    std::mem::swap(&mut ed.primary, &mut ed.secondary);
+                }
+                if plain(Key::Enter) {
                     *playing = !*playing;
                 }
-                if pressed(Key::ArrowRight) {
+                if plain(Key::ArrowRight) || plain(Key::Period) {
                     *frame = (*frame + 1) % n;
                     o.dirty = true;
                 }
-                if pressed(Key::ArrowLeft) {
+                if plain(Key::ArrowLeft) || plain(Key::Comma) {
                     *frame = (*frame + n - 1) % n;
                     o.dirty = true;
                 }
             }
             Doc::Map { m, top_level, .. } => {
-                if pressed(Key::PageUp) && *top_level + 1 < m.level_count() {
+                if plain(Key::PageUp) && *top_level + 1 < m.level_count() {
                     *top_level += 1;
                     o.dirty = true;
                 }
-                if pressed(Key::PageDown) && *top_level > 0 {
+                if plain(Key::PageDown) && *top_level > 0 {
                     *top_level -= 1;
                     o.dirty = true;
                 }
@@ -291,7 +409,10 @@ impl App {
 
     fn animate(&mut self, ctx: &egui::Context) {
         let Some(o) = &mut self.open else { return };
-        if let Doc::Sprite { s, frame, playing: true, elapsed, .. } = &mut o.doc {
+        if let Doc::Sprite { s, frame, playing: true, elapsed, ed, .. } = &mut o.doc {
+            if ed.stroking() {
+                return;
+            }
             *elapsed += ctx.input(|i| i.stable_dt) as f64 * 1000.0;
             let due = s.durations[*frame] as f64;
             if *elapsed >= due {
@@ -302,20 +423,258 @@ impl App {
             ctx.request_repaint();
         }
     }
+
+    /// Mouse painting on the canvas. Returns a warning for the status bar, if any.
+    fn paint(o: &mut Open, ctx: &egui::Context, hover: &canvas::Hover) -> Option<String> {
+        let Doc::Sprite { s, frame, shown, ed, playing, .. } = &mut o.doc else { return None };
+        let (pressed, down, alt) = ctx.input(|i| {
+            let p = &i.pointer;
+            let pressed = [p.button_pressed(egui::PointerButton::Primary), p.button_pressed(egui::PointerButton::Secondary)];
+            (pressed, p.primary_down() || p.secondary_down(), i.modifiers.alt)
+        });
+        let mut warn = None;
+        if ed.stroking() {
+            if down {
+                if let Some(p) = hover.point {
+                    o.dirty |= ed.drag(s, *frame, shown, p);
+                }
+            } else {
+                ed.end(s);
+            }
+        } else if hover.over
+            && !hover.panning
+            && let Some(p) = hover.point
+            && let Some(secondary) = [false, true].into_iter().find(|&b| pressed[usize::from(b)])
+        {
+            *playing = false;
+            let tool = if alt { Tool::Picker } else { ed.tool };
+            if tool != Tool::Picker && !shown[ed.layer] {
+                warn = Some(format!("Layer \"{}\" is hidden; show it to see what you draw", s.layers[ed.layer].name));
+            }
+            o.dirty |= ed.begin(s, *frame, shown, tool, p, secondary);
+        }
+        warn
+    }
+
+    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.pending.clone() else { return };
+        let name = self.open.as_ref().map_or(String::new(), |o| o.entry.name.clone());
+        let revert = matches!(p, Pending::Revert);
+        let mut choice = None;
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            ui.heading("Unsaved changes");
+            ui.label(if revert { format!("Throw away your edits to {name} and load the saved file?") } else { format!("Save your edits to {name} first?") });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if !revert && ui.button("Save").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button(if revert { "Revert" } else { "Don't save" }).clicked() {
+                    choice = Some(false);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.pending = None;
+        }
+        if let Some(save) = choice {
+            self.pending = None;
+            if save {
+                self.save();
+                if self.unsaved() {
+                    return; // the save failed; the status bar says why
+                }
+            } else if let Some(Open { doc: Doc::Sprite { ed, .. }, .. }) = &mut self.open {
+                ed.unsaved = false;
+            }
+            self.perform(p);
+        }
+    }
+
+    fn window_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.open {
+            Some(o) => format!("{}{} - pixelforge", o.entry.name, if o.unsaved() { " *" } else { "" }),
+            None => "pixelforge".into(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+}
+
+/// The sprite inspector: tools, colors, layers, frames. Returns whether the image changed.
+fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &mut bool, shown: &mut Vec<bool>, ed: &mut Editor) -> bool {
+    let mut changed = false;
+    ui.label(RichText::new("Tools").strong());
+    ui.horizontal_wrapped(|ui| {
+        for t in Tool::ALL {
+            ui.selectable_value(&mut ed.tool, t, t.label()).on_hover_text(format!("{} ({})", t.label(), t.key()));
+        }
+    });
+    match ed.tool {
+        Tool::Rect | Tool::Ellipse => {
+            ui.checkbox(&mut ed.filled, "Filled");
+        }
+        Tool::Fill => {
+            ui.checkbox(&mut ed.contiguous, "Only connected pixels");
+        }
+        _ => {}
+    }
+    ui.label(RichText::new("Left button draws the 1st color, right button the 2nd. Alt+click picks a color. Space+drag or middle-drag pans.").small().weak());
+    ui.separator();
+
+    ui.label(RichText::new("Colors").strong());
+    ui.horizontal(|ui| {
+        for (label, idx) in [("1st", ed.primary), ("2nd", ed.secondary)] {
+            ui.label(label);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 20.0), egui::Sense::hover());
+            swatch(ui, rect, s, idx);
+        }
+        if ui.small_button("Swap").on_hover_text("X").clicked() {
+            std::mem::swap(&mut ed.primary, &mut ed.secondary);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+        for i in 0..=s.palette.len() as u8 {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            swatch(ui, rect, s, i);
+            for (sel, color) in [(ed.secondary, Color32::from_rgb(255, 170, 0)), (ed.primary, Color32::WHITE)] {
+                if sel == i {
+                    ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
+                }
+            }
+            if resp.clicked() {
+                ed.primary = i;
+            }
+            if resp.secondary_clicked() {
+                ed.secondary = i;
+            }
+            let what = if i == 0 { "transparent".to_string() } else { to_hex(s.color(i)) };
+            resp.on_hover_text(format!("{}  {what}", if i == 0 { '.' } else { grid_char(i) }));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ed.primary > 0 {
+            let mut c = color32(s.color(ed.primary));
+            ui.label("Edit 1st:");
+            if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend).changed() {
+                ed.set_color(s, ed.primary, c.to_srgba_unmultiplied());
+                changed = true;
+            }
+        }
+        if ui.add_enabled(s.palette.len() < pixelforge_core::color::MAX_COLORS, egui::Button::new("+ Add color")).clicked() {
+            let c = if ed.primary > 0 { s.color(ed.primary) } else { [255, 255, 255, 255] };
+            ed.add_color(s, c);
+        }
+    });
+    ui.separator();
+
+    ui.label(RichText::new("Layers").strong());
+    for i in (0..s.layers.len()).rev() {
+        ui.horizontal(|ui| {
+            changed |= ui.checkbox(&mut shown[i], "").on_hover_text("Show or hide (view only)").changed();
+            ui.selectable_value(&mut ed.layer, i, &s.layers[i].name);
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.small_button("Add").clicked() {
+            ed.add_layer(s, shown);
+            changed = true;
+        }
+        if ui.add_enabled(s.layers.len() > 1, egui::Button::new("Delete").small()).clicked() {
+            changed |= ed.delete_layer(s, shown);
+        }
+        if ui.small_button("Up").clicked() {
+            changed |= ed.move_layer(s, shown, true);
+        }
+        if ui.small_button("Down").clicked() {
+            changed |= ed.move_layer(s, shown, false);
+        }
+    });
+    ui.separator();
+
+    ui.label(RichText::new("Frames").strong());
+    let n = s.frame_count();
+    ui.horizontal(|ui| {
+        if n > 1 && ui.button(if *playing { "Pause" } else { "Play" }).on_hover_text("Enter").clicked() {
+            *playing = !*playing;
+        }
+        ui.label(format!("{} of {n}", *frame + 1));
+        let mut ms = s.durations[*frame];
+        let resp = ui.add(egui::DragValue::new(&mut ms).range(10..=10_000).suffix(" ms"));
+        if resp.drag_started() || (resp.changed() && !resp.dragged()) {
+            ed.checkpoint(s);
+        }
+        if ms != s.durations[*frame] {
+            s.durations[*frame] = ms;
+            ed.unsaved = true;
+        }
+    });
+    if n > 1 {
+        changed |= ui.add(egui::Slider::new(frame, 0..=n - 1).text("frame")).changed();
+    }
+    ui.horizontal(|ui| {
+        if ui.small_button("Duplicate").clicked() {
+            *frame = ed.duplicate_frame(s, *frame);
+            changed = true;
+        }
+        if ui.add_enabled(n > 1, egui::Button::new("Delete").small()).clicked() && ed.delete_frame(s, *frame) {
+            *frame = (*frame).min(s.frame_count() - 1);
+            changed = true;
+        }
+    });
+    for t in &s.tags {
+        if ui.small_button(format!("{}  ({}–{})", t.name, t.start + 1, t.end + 1)).clicked() {
+            *frame = t.start;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn swatch(ui: &egui::Ui, rect: egui::Rect, s: &Sprite, idx: u8) {
+    let p = ui.painter();
+    if idx == 0 || s.color(idx)[3] < 255 {
+        // Checker behind transparent colors.
+        let half = rect.size() / 2.0;
+        p.rect_filled(rect, 2.0, Color32::from_gray(204));
+        p.rect_filled(egui::Rect::from_min_size(rect.min, half), 0.0, Color32::from_gray(150));
+        p.rect_filled(egui::Rect::from_min_size(rect.min + half, half), 0.0, Color32::from_gray(150));
+    }
+    if idx > 0 {
+        p.rect_filled(rect, 2.0, color32(s.color(idx)));
+    }
+    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, Color32::from_gray(60)), egui::StrokeKind::Inside);
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.unsaved() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Quit);
+        }
+        if self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.check_files(now);
-        self.shortcuts(&ctx);
+        if self.pending.is_none() {
+            self.shortcuts(&ctx);
+        }
         self.animate(&ctx);
+        self.window_title(&ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
 
         let mut hover_text = String::new();
         egui::Panel::left("files").default_size(230.0).show(ui, |ui| self.files_panel(ui));
-        egui::Panel::right("inspector").default_size(240.0).show(ui, |ui| self.inspector(ui));
+        egui::Panel::right("inspector").default_size(280.0).show(ui, |ui| self.inspector(ui));
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&self.status);
@@ -325,6 +684,8 @@ impl eframe::App for App {
                 });
             });
         });
+        let mut warn = None;
+        let pending = self.pending.is_some();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.dir.is_none() {
                 ui.centered_and_justified(|ui| ui.label("Open a pixelforge folder (the one with your sprite .json files) to begin."));
@@ -334,28 +695,34 @@ impl eframe::App for App {
                 ui.centered_and_justified(|ui| ui.label("Pick a sprite or map on the left."));
                 return;
             };
-            if o.dirty || o.texture.is_none() {
-                let img = Self::render(o);
-                let color = ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.data);
-                match &mut o.texture {
-                    Some(t) => t.set(color, TextureOptions::NEAREST),
-                    None => o.texture = Some(ctx.load_texture("doc", color, TextureOptions::NEAREST)),
-                }
-                o.dirty = false;
+            if o.texture.is_none() {
+                o.texture = Some(ctx.load_texture("doc", ColorImage::new([1, 1], vec![Color32::TRANSPARENT]), TextureOptions::NEAREST));
+                o.dirty = true;
             }
+            let tex = o.texture.clone().expect("set above");
+            if o.dirty {
+                Self::refresh(o, &tex);
+            }
+            let edit = matches!(o.doc, Doc::Sprite { .. });
             let tile_grid = match &o.doc {
                 Doc::Sprite { s, .. } => s.tile_size,
                 Doc::Map { m, ts, .. } if m.orientation == Orientation::Orthogonal => ts.tile_size,
                 Doc::Map { .. } => None,
             };
-            let overlay = canvas::Overlay { grid: self.grid && matches!(o.doc, Doc::Sprite { .. }), tile_grid };
-            let hover = canvas::show(ui, &mut self.view, o.texture.as_ref().unwrap(), &self.checker, &overlay);
+            let overlay = canvas::Overlay { grid: self.grid && edit, tile_grid };
+            let hover = canvas::show(ui, &mut self.view, &tex, &self.checker, &overlay, edit);
+            if !pending {
+                warn = Self::paint(o, &ctx, &hover);
+            }
+            if o.dirty {
+                // Show this frame's paint right away.
+                Self::refresh(o, &tex);
+            }
             if let Some((x, y)) = hover.pixel {
                 hover_text = match &o.doc {
-                    Doc::Sprite { s, frame, .. } => {
-                        let layer = (0..s.layers.len()).rev().find(|&l| s.cels[l][*frame].pixels[y * s.width + x] != 0);
-                        let idx = layer.map_or(0, |l| s.cels[l][*frame].pixels[y * s.width + x]);
-                        format!("{x}, {y}   {}", if idx == 0 { "transparent".into() } else { pixelforge_core::color::to_hex(s.color(idx)) })
+                    Doc::Sprite { s, frame, shown, .. } => {
+                        let idx = Editor::pick(s, *frame, shown, x as i64, y as i64).unwrap_or(0);
+                        format!("{x}, {y}   {}", if idx == 0 { "transparent".into() } else { to_hex(s.color(idx)) })
                     }
                     Doc::Map { m, ts, .. } if m.orientation == Orientation::Orthogonal => {
                         let [tw, th] = ts.tile_size.unwrap_or([1, 1]);
@@ -365,5 +732,9 @@ impl eframe::App for App {
                 };
             }
         });
+        if let Some(w) = warn {
+            self.status = w;
+        }
+        self.unsaved_dialog(&ctx);
     }
 }

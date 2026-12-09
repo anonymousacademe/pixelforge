@@ -2722,6 +2722,7 @@ dependencies = [
  "pixelforge-core",
  "pixelforge-render",
  "rfd",
+ "serde_json",
 ]
 
 [[package]]

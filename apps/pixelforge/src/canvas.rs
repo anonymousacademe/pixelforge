@@ -39,13 +39,21 @@ pub struct Overlay {
     pub tile_grid: Option<[usize; 2]>,
 }
 
-/// What the pointer is over, in image pixels.
+/// Where the pointer is, in image pixels.
 pub struct Hover {
+    /// The image pixel under the pointer, if it's over the image.
     pub pixel: Option<(usize, usize)>,
+    /// The pointer's image pixel even outside the image (shape tools can start or end there).
+    pub point: Option<(i64, i64)>,
+    /// The pointer is over the canvas (not a panel).
+    pub over: bool,
+    /// The canvas is being panned, so clicks shouldn't paint.
+    pub panning: bool,
 }
 
-/// Draw `tex` (an image of `size` pixels) on the canvas, handling pan and zoom input.
-pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &TextureHandle, overlay: &Overlay) -> Hover {
+/// Draw `tex` on the canvas, handling pan and zoom input. When `edit` is on, the left and
+/// right buttons are left for drawing: pan with the middle button or Space + drag.
+pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &TextureHandle, overlay: &Overlay, edit: bool) -> Hover {
     let rect = ui.available_rect_before_wrap();
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let [w, h] = tex.resolution();
@@ -55,8 +63,14 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &T
         view.fit = false;
     }
 
-    if response.dragged() {
+    let space = ui.input(|i| i.key_down(egui::Key::Space));
+    let panning = response.dragged_by(egui::PointerButton::Middle)
+        || (response.dragged_by(egui::PointerButton::Primary) && (!edit || space));
+    if panning {
         view.pan += response.drag_delta();
+    }
+    if edit && response.hovered() {
+        ui.ctx().set_cursor_icon(if space { egui::CursorIcon::Grab } else { egui::CursorIcon::Crosshair });
     }
     if let Some(pointer) = response.hover_pos() {
         let (zoom_delta, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta().y));
@@ -94,11 +108,18 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &T
     }
     painter.rect_stroke(img, 0.0, Stroke::new(1.0, Color32::from_gray(70)), egui::StrokeKind::Outside);
 
-    let pixel = response.hover_pos().filter(|p| img.contains(*p)).map(|p| {
+    let point = ui.input(|i| i.pointer.latest_pos()).map(|p| {
         let q = (p - img.min) / view.zoom;
-        ((q.x as usize).min(w - 1), (q.y as usize).min(h - 1))
+        (q.x.floor() as i64, q.y.floor() as i64)
     });
-    Hover { pixel }
+    let over = response.hovered();
+    let pixel = point.filter(|&(x, y)| over && x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h).map(|(x, y)| (x as usize, y as usize));
+    if edit && !space && let Some((x, y)) = pixel {
+        // Outline the pixel the brush will paint.
+        let r = Rect::from_min_size(img.min + vec2(x as f32, y as f32) * view.zoom, Vec2::splat(view.zoom));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_white_alpha(180)), egui::StrokeKind::Inside);
+    }
+    Hover { pixel, point, over, panning: panning || space }
 }
 
 /// Grid lines every (sx, sy) image pixels, only across the visible part.

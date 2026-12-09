@@ -12,7 +12,7 @@ pub struct Canvas<'a> {
 
 impl<'a> Canvas<'a> {
     pub fn new(w: usize, px: &'a mut [u8]) -> Canvas<'a> {
-        let h = if w == 0 { 0 } else { px.len() / w };
+        let h = px.len().checked_div(w).unwrap_or(0);
         Canvas { w, h, px }
     }
 
@@ -193,7 +193,7 @@ pub enum Side {
 
 /// Paint `idx` into `dst` wherever `src` is transparent but touches an opaque pixel.
 pub fn outline(src: &[u8], dst: &mut [u8], w: usize, idx: u8, diagonal: bool) -> usize {
-    let h = if w == 0 { 0 } else { src.len() / w };
+    let h = src.len().checked_div(w).unwrap_or(0);
     let mut offsets = vec![(1, 0), (-1, 0), (0, 1), (0, -1)];
     if diagonal {
         offsets.extend([(1, 1), (1, -1), (-1, 1), (-1, -1)]);

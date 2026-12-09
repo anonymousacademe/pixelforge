@@ -12,4 +12,5 @@ eframe = "0.38"
 rfd = "0.18"
 
 [dev-dependencies]
+serde_json.workspace = true
 egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }

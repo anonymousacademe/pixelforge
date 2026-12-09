@@ -8,9 +8,11 @@ engine with a thin interface on top.
 This is the Rust rewrite of the Python version (`../pixel_art_generator`). It reads and writes
 the same JSON files, so an existing `art/` folder opens unchanged.
 
-**Status: phase 0.** A viewer: browse a folder, look at sprites (layers, animation playback,
-palette) and maps (isometric levels, roofs), zoom and pan, and see edits made by Claude or
-the Python tools appear live. It never writes to your files yet.
+**Status: early editor.** Draw and animate sprites: pencil, eraser, line, rectangle,
+ellipse, fill and color picker; palette editing; layers and frames; undo/redo; save back to
+the same JSON files. Maps (isometric levels, roofs) are view-only for now. Edits made by Claude
+or the Python tools appear live; if you have unsaved edits when a file changes on disk, the
+app keeps yours and tells you (Save keeps them, Revert loads the file).
 
 ## Run
 
@@ -20,8 +22,16 @@ cargo run --release -p pixelforge-cli -- --dir path/to/art list
 cargo run --release -p pixelforge-cli -- --dir path/to/art map base -o base.png --top-level 0 --scale 2
 ```
 
-Viewer keys: drag to pan, scroll to zoom, `F` fit, `1` actual size, `+`/`-` zoom, `G` pixel grid,
-`Space` play/pause, `←`/`→` frames, `PgUp`/`PgDn` levels.
+Keys (close to Aseprite's):
+
+| | |
+|---|---|
+| Draw | left button = 1st color, right button = 2nd color, `Alt`+click picks a color |
+| Tools | `B` pencil, `E` eraser, `L` line, `U` rectangle, `O` ellipse, `G` fill, `I` picker, `X` swap colors |
+| Edit | `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y` redo, `Ctrl+S` save |
+| View | `Space`+drag or middle-drag pans, scroll zooms, `F` fit, `1` actual size, `+`/`-`, `Ctrl+G` pixel grid |
+| Animation | `Enter` play/pause, `←`/`→` (or `,`/`.`) frames |
+| Maps | drag pans, `PgUp`/`PgDn` levels |
 
 ## Layout
 
@@ -47,6 +57,8 @@ cargo test
   `uv run --project ../pixel_art_generator python reference/make_golden.py` after adding cases.
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
+- `apps/pixelforge/tests/edit.rs`: draws with the mouse off-screen, undoes, redoes and saves,
+  on a temporary copy of the fixtures.
 
 Fixtures in `tests/fixtures/art/` are copies of the Python repo's committed demo art.
 
