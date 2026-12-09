@@ -3,6 +3,7 @@
 
 pub mod autotile;
 pub mod color;
+pub mod iso;
 pub mod lint;
 pub mod ops;
 pub mod palette;
@@ -11,6 +12,7 @@ pub mod sprite;
 pub mod template;
 pub mod tiled;
 pub mod tilemap;
+pub mod walls;
 pub mod workspace;
 
 pub use color::Rgba;

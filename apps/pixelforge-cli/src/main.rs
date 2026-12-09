@@ -76,7 +76,7 @@ fn run(dir: &std::path::Path, command: Command) -> Result<(), Box<dyn std::error
         Command::Map { name, out, top_level, hide_roofs, scale } => {
             let m = workspace::load_map(dir, &name)?;
             let ts = workspace::load_sprite(dir, &m.tileset)?;
-            upscale(&render_map(&m, &ts, &RenderOptions { top_level, hide_roofs }), scale).save_png(&out)?;
+            upscale(&render_map(&m, &ts, &RenderOptions { top_level, hide_roofs, ..Default::default() }), scale).save_png(&out)?;
         }
     }
     Ok(())

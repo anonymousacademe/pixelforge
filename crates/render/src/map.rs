@@ -13,6 +13,8 @@ pub struct RenderOptions {
     pub top_level: Option<usize>,
     /// Orthogonal: leave out the roof layers, to see inside buildings.
     pub hide_roofs: bool,
+    /// Isometric: lower the top shown level's walls that stand in front of rooms to stubs.
+    pub cutaway: bool,
 }
 
 pub fn render_map(m: &Tilemap, ts: &Sprite, opts: &RenderOptions) -> Image {
@@ -111,9 +113,12 @@ fn render_iso(m: &Tilemap, ts: &Sprite, tiles: &mut TileCache, opts: &RenderOpti
     let flat: HashSet<&str> = ["floor", "shadow"].into_iter().chain(ts.terrains.iter().map(|t| t.name.as_str())).collect();
     let last = opts.top_level.map_or(m.level_count() - 1, |t| t.min(m.level_count() - 1));
     for level in 0..=last {
+        // Cutaway falls back to the plain level if the wall set lacks a variant it needs.
+        let cut = (opts.cutaway && level == last).then(|| pixelforge_core::walls::cutaway_layers(m, ts, level).ok()).flatten();
         // The top shown level's ceiling (edges of the floor above) hides with the floors above.
-        let layers: Vec<_> = m
-            .level_layers(level)
+        let layers: Vec<_> = cut
+            .as_deref()
+            .unwrap_or(m.level_layers(level))
             .iter()
             .filter(|l| l.visible && !(l.name == "ceiling" && level == last && last < m.level_count() - 1))
             .collect();

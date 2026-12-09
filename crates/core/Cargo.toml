@@ -9,3 +9,7 @@ license.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# Golden files hold Python floats; parse them exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
