@@ -9,18 +9,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::autotile::{DIRS, level_height, roof_layers};
 use crate::pyfmt::{dumps, fmt_g, quoteattr, str_of};
-use crate::sprite::{Sprite, Terrain};
+use crate::sprite::Sprite;
 use crate::tilemap::{MapLayer, Orientation, Tilemap};
+use crate::walls::WALL_SIDES;
 use crate::{Error, Result};
 
 /// Wang color per terrain, cycling.
 pub const WANG_COLORS: [&str; 8] = ["#ff4d4d", "#4dff88", "#4da6ff", "#ffd24d", "#d24dff", "#4dffff", "#ff9f4d", "#9fff4d"];
 
-// TODO(merge): dedupe with tiles::DIRS / BIT
-const DIRS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-// TODO(merge): dedupe with tiles::WALL_SIDES
-const WALL_SIDES: [&str; 2] = ["west", "north"];
 
 fn bad(msg: impl Into<String>) -> Error {
     Error::Invalid(msg.into())
@@ -31,27 +29,6 @@ fn bad(msg: impl Into<String>) -> Error {
 pub struct TiledMap {
     pub tmx: String,
     pub tmj: String,
-}
-
-// TODO(merge): dedupe with tiles::is_roof
-fn is_roof(t: &Terrain) -> bool {
-    t.kind == "roof" || t.name.starts_with("roof")
-}
-
-/// Names of the top-down layers that hold roofs (one per roof terrain).
-// TODO(merge): dedupe with tiles::roof_layers
-fn roof_layers(ts: &Sprite) -> Vec<&str> {
-    if ts.iso_floor.is_some() { Vec::new() } else { ts.terrains.iter().filter(|t| is_roof(t)).map(|t| t.name.as_str()).collect() }
-}
-
-// TODO(merge): dedupe with tiles::level_height
-fn level_height(m: &Tilemap, ts: &Sprite) -> Result<i64> {
-    if m.level_height != 0 {
-        return Ok(m.level_height as i64);
-    }
-    let (_, th, _, _) = ts.tile_grid().ok_or_else(|| bad(format!("{} is not a tileset", ts.name)))?;
-    let [_, fh] = ts.iso_floor.ok_or_else(|| bad(format!("{} has no iso floor size", ts.name)))?;
-    Ok(th as i64 - fh as i64)
 }
 
 fn orientation_str(o: Orientation) -> &'static str {
@@ -389,7 +366,7 @@ pub fn tmx_text(m: &Tilemap, ts: &Sprite, tsx_name: &str) -> Result<TiledMap> {
         let csv = l.cells.chunks(m.cols).map(|row| row.iter().map(|t| (t + 1).to_string()).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(",\n");
         let vis = if l.visible { "" } else { " visible=\"0\"" };
         lines.push(format!("{indent}<layer id=\"{lid}\" name={} width=\"{}\" height=\"{}\"{vis}>", quoteattr(&l.name), m.cols, m.rows));
-        if roofs.contains(&l.name.as_str()) {
+        if roofs.contains(&l.name) {
             // games fade these when the player walks inside
             lines.push(format!("{indent} <properties><property name=\"roof\" type=\"bool\" value=\"true\"/></properties>"));
         }
@@ -417,7 +394,7 @@ pub fn tmx_text(m: &Tilemap, ts: &Sprite, tsx_name: &str) -> Result<TiledMap> {
         objects_xml(&mut lines, &mut lid, 0, " ")?;
     } else {
         // one group per level, raised by the level height
-        let lh = level_height(m, ts)?;
+        let lh = level_height(m, ts)? as i64;
         for level in 0..m.level_count() {
             lid += 1;
             lines.push(format!(" <group id=\"{lid}\" name=\"level {level}\" offsety=\"{}\">", -(level as i64) * lh));
@@ -445,7 +422,7 @@ pub fn tmx_text(m: &Tilemap, ts: &Sprite, tsx_name: &str) -> Result<TiledMap> {
             ("visible", l.visible.into()),
             ("data", Value::Array(l.cells.iter().map(|&t| Value::from(t + 1)).collect())),
         ]);
-        if roofs.contains(&l.name.as_str())
+        if roofs.contains(&l.name)
             && let Value::Object(map) = &mut o
         {
             map.insert("properties".into(), Value::Array(vec![obj(vec![("name", "roof".into()), ("type", "bool".into()), ("value", true.into())])]));
@@ -476,7 +453,7 @@ pub fn tmx_text(m: &Tilemap, ts: &Sprite, tsx_name: &str) -> Result<TiledMap> {
             layers.push(obj_layer(0, n + 1)?);
         }
     } else {
-        let lh = level_height(m, ts)?;
+        let lh = level_height(m, ts)? as i64;
         for (level, &with_markers) in has_markers.iter().enumerate() {
             n += 1;
             let gid = n;

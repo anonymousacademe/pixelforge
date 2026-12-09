@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use pixelforge_core::autotile::ensure_layer;
+use pixelforge_core::iso;
 use pixelforge_core::markers::{LIGHT_COLOR, cell_px, light_markers, parse_color};
 use pixelforge_core::{Error, MapLayer, Result, Sprite, Tilemap};
 use pixelforge_core::tilemap::Orientation;
@@ -211,73 +213,11 @@ pub(crate) fn light_level(m: &Tilemap, ts: &Sprite, level: usize, dst: &mut Imag
     }
 }
 
-/// Cells enclosed by walls (doors count as walls): everything not reachable from off-map.
-// TODO(merge): dedupe with the cutaway helper's interior_cells.
-pub(crate) fn interior_cells(m: &Tilemap, ts: &Sprite, level: usize) -> HashSet<(usize, usize)> {
-    let wall_tiles: HashSet<i32> = ts
-        .wall_sets
-        .iter()
-        .flat_map(|ws| ws.tiles.iter())
-        .filter(|(k, _)| matches!(k.split(':').next(), Some("west" | "north")))
-        .map(|(_, &i)| i)
-        .collect();
-    let layers = m.level_layers(level);
-    let wl = layers.iter().find(|l| l.name == "west_wall");
-    let nl = layers.iter().find(|l| l.name == "north_wall");
-    let blocked = |l: Option<&MapLayer>, x: i64, y: i64| {
-        l.is_some_and(|l| x >= 0 && y >= 0 && (x as usize) < m.cols && (y as usize) < m.rows && wall_tiles.contains(&l.get(m.cols, x as usize, y as usize)))
-    };
-    let (w, n) = (|x, y| blocked(wl, x, y), |x, y| blocked(nl, x, y));
-    let mut todo: Vec<(i64, i64)> = (0..m.rows as i64)
-        .flat_map(|y| (0..m.cols as i64).map(move |x| (x, y)))
-        .filter(|&(x, y)| x == m.cols as i64 - 1 || y == m.rows as i64 - 1 || (x == 0 && !w(0, y)) || (y == 0 && !n(x, 0)))
-        .collect();
-    let mut outside: HashSet<(i64, i64)> = todo.iter().copied().collect();
-    while let Some((x, y)) = todo.pop() {
-        for (nx, ny, blk) in [(x + 1, y, w(x + 1, y)), (x - 1, y, w(x, y)), (x, y + 1, n(x, y + 1)), (x, y - 1, n(x, y))] {
-            if nx >= 0 && ny >= 0 && nx < m.cols as i64 && ny < m.rows as i64 && !blk && outside.insert((nx, ny)) {
-                todo.push((nx, ny));
-            }
-        }
-    }
-    (0..m.rows).flat_map(|y| (0..m.cols).map(move |x| (x, y))).filter(|&(x, y)| !outside.contains(&(x as i64, y as i64))).collect()
-}
-
-/// Even-odd point-in-polygon test (iso.py's `_inside`).
-fn inside(poly: &[(f64, f64)], px: f64, py: f64) -> bool {
-    let mut inside = false;
-    for i in 0..poly.len() {
-        let ((x1, y1), (x2, y2)) = (poly[i], poly[(i + 1) % poly.len()]);
-        if (y1 > py) != (y2 > py) {
-            let xc = x1 + (py - y1) * (x2 - x1) / (y2 - y1);
-            if px < xc {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
 /// Pixels of a tile image whose centers lie in the floor diamond (iso.py's `diamond_mask`),
 /// sorted.
-// TODO(merge): dedupe with the iso module's diamond_mask.
 pub fn diamond_mask(tile_w: usize, tile_h: usize, img_h: usize) -> Vec<(i64, i64)> {
-    let units = (tile_w / 4) as i64;
-    let (x, y) = ((tile_w / 2) as i64, (img_h - tile_h) as i64);
-    let poly: Vec<(f64, f64)> = [(x, y), (x + 2 * units, y + units), (x, y + 2 * units), (x - 2 * units, y + units)]
-        .iter()
-        .map(|&(a, b)| (a as f64, b as f64))
-        .collect();
-    let (min_x, max_x) = (poly.iter().map(|p| p.0 as i64).min().unwrap_or(0), poly.iter().map(|p| p.0 as i64).max().unwrap_or(0));
-    let (min_y, max_y) = (poly.iter().map(|p| p.1 as i64).min().unwrap_or(0), poly.iter().map(|p| p.1 as i64).max().unwrap_or(0));
-    let mut out = Vec::new();
-    for px in min_x..max_x {
-        for py in min_y..max_y {
-            if inside(&poly, px as f64 + 0.5, py as f64 + 0.5) {
-                out.push((px, py));
-            }
-        }
-    }
+    let mut out: Vec<(i64, i64)> = iso::diamond_mask(tile_w as i64, tile_h as i64, img_h as i64).into_iter().collect();
+    out.sort_unstable();
     out
 }
 
@@ -294,26 +234,6 @@ fn is_truthy(v: &Value) -> bool {
 
 fn layers_mut(m: &mut Tilemap, level: usize) -> &mut Vec<MapLayer> {
     if level == 0 { &mut m.layers } else { &mut m.levels[level - 1] }
-}
-
-/// Index of the named layer on a level, creating it at its place in the automatic layer order
-/// (isometric: floor, terrains, shadow, walls, objects, ceiling) if missing.
-// TODO(merge): dedupe with the tiles module's ensure_layer.
-fn ensure_layer(m: &mut Tilemap, ts: &Sprite, name: &str, level: usize) -> usize {
-    let (cols, rows) = (m.cols, m.rows);
-    let order: Vec<&str> = ["floor"]
-        .into_iter()
-        .chain(ts.terrains.iter().map(|t| t.name.as_str()))
-        .chain(["shadow", "west_wall", "north_wall", "object", "ceiling"])
-        .collect();
-    let rank = |n: &str| order.iter().position(|&o| o == n).map_or(order.len() as f64 - 0.5, |i| i as f64);
-    let layers = layers_mut(m, level);
-    if let Some(i) = layers.iter().position(|l| l.name == name) {
-        return i;
-    }
-    let at = layers.iter().position(|l| rank(&l.name) > rank(name)).unwrap_or(layers.len());
-    layers.insert(at, MapLayer { name: name.to_string(), cells: vec![-1; cols * rows], visible: true });
-    at
 }
 
 /// Palette index (1-based) of the shadow color, appending it if missing (`Sprite.color_index`).
@@ -484,7 +404,7 @@ pub fn bake_shadows(m: &mut Tilemap, ts: &mut Sprite, level: Option<usize>, keep
         if shapes[lv].is_empty() {
             continue;
         }
-        let at = ensure_layer(m, ts, "shadow", lv);
+        let at = ensure_layer(m, ts, "shadow", lv)?;
         let cols = m.cols;
         let cells = &mut layers_mut(m, lv)[at].cells;
         for (&(x, y), sh) in &shapes[lv] {

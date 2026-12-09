@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use crate::autotile::ensure_layer;
 use crate::iso::{self, FaceColors, IsoBox, Opening, PaintOptions, Side, Textures};
 use crate::ops::Canvas;
 use crate::sprite::{Cel, WallSet};
@@ -73,26 +74,6 @@ fn style_default(style: &mut Map<String, Value>, key: &str, default: i64) -> Res
     style_int(style, key)
 }
 
-// TODO(merge): dedupe with sprite::Sprite::resize (Python Sprite.resize)
-fn resize(s: &mut Sprite, width: usize, height: usize) -> Result<()> {
-    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
-        return Err(Error::Invalid("Width and height must be between 1 and 4096".into()));
-    }
-    for layer in &mut s.cels {
-        for cel in layer.iter_mut() {
-            let mut px = vec![0u8; width * height];
-            for y in 0..height.min(s.height) {
-                let n = width.min(s.width);
-                px[y * width..y * width + n].copy_from_slice(&cel.pixels[y * s.width..y * s.width + n]);
-            }
-            *cel = Cel { pixels: px };
-        }
-    }
-    s.width = width;
-    s.height = height;
-    Ok(())
-}
-
 /// Draw every wall variant for an iso tileset. A joined end is painted with its neighbor as
 /// unpainted context, so it gets no outline and the pieces read as one continuous wall. Also
 /// draws low cutaway variants and the slab edges that give upper floors their thickness.
@@ -124,7 +105,7 @@ pub fn generate_wall_set<'a>(
     let missing: Vec<String> = wall_set_keys().into_iter().filter(|k| !s.wall_sets[wi].tiles.contains_key(k)).collect();
     if !missing.is_empty() {
         let start = cols * rows;
-        resize(s, s.width, s.height + missing.len().div_ceil(cols) * th)?;
+        s.resize(s.width, s.height + missing.len().div_ceil(cols) * th)?;
         for (i, k) in missing.into_iter().enumerate() {
             s.wall_sets[wi].tiles.insert(k, (start + i) as i32);
         }
@@ -137,10 +118,9 @@ pub fn generate_wall_set<'a>(
     let scale = style.get("texture_scale").and_then(Value::as_i64).unwrap_or(1);
     let opening = |k: &str| style.get(k).filter(|v| !v.is_null()).map(Opening::from_json).transpose();
     let (door, window) = (opening("door")?, opening("window")?);
-    // Python walks the set's dict in insertion order; tile index order is the same for every set
-    // this tool lays out (and only matters if a tall wall spills into the tile above).
-    let mut order: Vec<(String, i32)> = s.wall_sets[wi].tiles.iter().map(|(k, &i)| (k.clone(), i)).collect();
-    order.sort_by_key(|(_, i)| *i);
+    // Python walks the set's dict in insertion order (only matters if a tall wall spills into
+    // the tile above).
+    let order: Vec<(String, i32)> = s.wall_sets[wi].tiles.iter().map(|(k, &i)| (k.clone(), i)).collect();
     let width = s.width;
     for (key, tile) in order {
         let (ox, oy) = s.tile_origin(tile.max(0) as usize).ok_or_else(|| Error::Invalid(format!("Tile {tile} is out of range")))?;
@@ -424,41 +404,6 @@ pub fn cutaway_layers(m: &Tilemap, ts: &Sprite, level: usize) -> Result<Vec<MapL
         retile_wall_layers(&mut layers, cols, rows, ws)?;
     }
     Ok(layers)
-}
-
-// TODO(merge): dedupe with autotile::layer_order
-fn layer_order(ts: &Sprite) -> Vec<String> {
-    let is_roof = |t: &&crate::sprite::Terrain| t.kind == "roof" || t.name.starts_with("roof");
-    let names = |roof: Option<bool>| -> Vec<String> {
-        ts.terrains.iter().filter(|t| roof.is_none_or(|r| is_roof(t) == r)).map(|t| t.name.clone()).collect()
-    };
-    let mut order = Vec::new();
-    if ts.iso_floor.is_some() {
-        order.push("floor".to_string());
-        order.extend(names(None));
-        order.extend(["shadow", "west_wall", "north_wall", "object", "ceiling"].map(String::from));
-    } else {
-        order.push("ground".to_string());
-        order.extend(names(Some(false)));
-        order.push("deco".to_string());
-        order.extend(names(Some(true)));
-    }
-    order
-}
-
-// TODO(merge): dedupe with autotile::ensure_layer
-fn ensure_layer(m: &mut Tilemap, ts: &Sprite, name: &str, level: usize) -> Result<usize> {
-    let (cols, rows) = (m.cols, m.rows);
-    let layers = level_layers_mut(m, level)?;
-    if let Some(i) = layers.iter().position(|l| l.name == name) {
-        return Ok(i);
-    }
-    let order = layer_order(ts);
-    // Ranks doubled so a layer not in the order can sit half a step below its end.
-    let rank = |n: &str| order.iter().position(|o| o == n).map_or(2 * order.len() as i64 - 1, |i| 2 * i as i64);
-    let at = layers.iter().position(|l| rank(&l.name) > rank(name)).unwrap_or(layers.len());
-    layers.insert(at, MapLayer { name: name.into(), cells: vec![-1; cols * rows], visible: true });
-    Ok(at)
 }
 
 /// Hang slab edges on level-1's 'ceiling' layer under level's floor wherever its +x or +y side

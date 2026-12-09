@@ -54,3 +54,42 @@ fn differs(back: &serde_json::Value, original: &serde_json::Value) -> Option<Str
         _ => (back != original).then(|| "value".to_string()),
     }
 }
+
+/// Key sequences of the dict-valued fields whose insertion order Python keeps.
+fn key_orders(doc: &serde_json::Value) -> Vec<Vec<String>> {
+    let keys = |v: &serde_json::Value| v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let mut out = vec![keys(&doc["tile_kinds"])];
+    for field in ["terrains", "wall_sets"] {
+        out.extend(doc[field].as_array().into_iter().flatten().map(|t| keys(&t["tiles"])));
+    }
+    out
+}
+
+#[test]
+fn dict_key_order_survives_load_save() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/art");
+    let text = std::fs::read_to_string(dir.join("iso_base.json")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    // Reverse every map so the order is neither sorted nor generator-natural.
+    let reverse = |v: &mut serde_json::Value| {
+        let o = v.as_object_mut().unwrap();
+        let rev: Vec<_> = o.iter().rev().map(|(k, v)| (k.clone(), v.clone())).collect();
+        *o = rev.into_iter().collect();
+    };
+    reverse(&mut doc["tile_kinds"]);
+    for field in ["terrains", "wall_sets"] {
+        for t in doc[field].as_array_mut().unwrap() {
+            reverse(&mut t["tiles"]);
+        }
+    }
+    let before = key_orders(&doc);
+    assert!(before.iter().any(|k| k.len() > 2), "fixture has no maps to check");
+    // Through a real file, as the apps do.
+    let path = std::env::temp_dir().join(format!("pixelforge-order-{}.json", std::process::id()));
+    std::fs::write(&path, serde_json::to_string(&doc).unwrap()).unwrap();
+    let sprite = Sprite::load(&path).unwrap();
+    sprite.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(key_orders(&saved), before);
+}

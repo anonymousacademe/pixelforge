@@ -105,15 +105,9 @@ pub fn marker_color(kind: &str) -> [u8; 3] {
     [r, g, b].map(|c| (c * 255.0).round_ties_even() as u8)
 }
 
-/// Pixels between isometric levels: the map's own, else tile height minus floor height.
-pub fn level_height(m: &Tilemap, ts: &Sprite) -> usize {
-    if m.level_height > 0 {
-        return m.level_height;
-    }
-    match (ts.tile_grid(), ts.iso_floor) {
-        (Some((_, th, _, _)), Some([_, fh])) => th.saturating_sub(fh),
-        _ => 0,
-    }
+/// Pixels between isometric levels, 0 when the tileset isn't isometric.
+fn level_height(m: &Tilemap, ts: &Sprite) -> usize {
+    crate::autotile::level_height(m, ts).unwrap_or(0)
 }
 
 /// Map-image pixel of a cell-grid point (cell corner at integers) on a level's floor plane.

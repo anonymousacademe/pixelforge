@@ -2,8 +2,9 @@
 
 use serde_json::{Map, Number, Value};
 
+use crate::autotile::ensure_layer;
 use crate::pyfmt::repr_str;
-use crate::sprite::{Sprite, Terrain};
+use crate::sprite::Sprite;
 use crate::tilemap::{MapLayer, Orientation, Tilemap};
 use crate::{Error, Result};
 
@@ -265,7 +266,7 @@ pub fn place_template(
     }
     for (k, layers) in t.levels.iter().enumerate() {
         for (name, rows) in layers {
-            let li = ensure_layer(m, ts, name, level + k);
+            let li = ensure_layer(m, ts, name, level + k)?;
             let cols = m.cols;
             let cells = &mut layer_mut(m, level + k)[li].cells;
             for (dy, row) in rows.iter().enumerate() {
@@ -384,40 +385,4 @@ pub fn template_tilemap(t: &Template) -> Result<Tilemap> {
 
 fn layer_mut(m: &mut Tilemap, level: usize) -> &mut Vec<MapLayer> {
     if level == 0 { &mut m.layers } else { &mut m.levels[level - 1] }
-}
-
-// TODO(merge): dedupe with tiles::is_roof
-fn is_roof(t: &Terrain) -> bool {
-    t.kind == "roof" || t.name.starts_with("roof")
-}
-
-// TODO(merge): dedupe with tiles::layer_order
-fn layer_order(ts: &Sprite) -> Vec<String> {
-    if ts.iso_floor.is_some() {
-        let mut v = vec!["floor".to_string()];
-        v.extend(ts.terrains.iter().map(|t| t.name.clone()));
-        v.extend(["shadow", "west_wall", "north_wall", "object", "ceiling"].map(String::from));
-        v
-    } else {
-        let mut v = vec!["ground".to_string()];
-        v.extend(ts.terrains.iter().filter(|t| !is_roof(t)).map(|t| t.name.clone()));
-        v.push("deco".into());
-        v.extend(ts.terrains.iter().filter(|t| is_roof(t)).map(|t| t.name.clone()));
-        v
-    }
-}
-
-/// Index of the named layer on a level, creating it at its place in the layer order if missing.
-// TODO(merge): dedupe with tiles::ensure_layer
-fn ensure_layer(m: &mut Tilemap, ts: &Sprite, name: &str, level: usize) -> usize {
-    if let Some(i) = layer_mut(m, level).iter().position(|l| l.name == name) {
-        return i;
-    }
-    let order = layer_order(ts);
-    let rank = |n: &str| order.iter().position(|o| o == n).map_or(order.len() as f64 - 0.5, |p| p as f64);
-    let (cols, rows) = (m.cols, m.rows);
-    let layers = layer_mut(m, level);
-    let at = layers.iter().position(|l| rank(&l.name) > rank(name)).unwrap_or(layers.len());
-    layers.insert(at, MapLayer { name: name.to_string(), cells: vec![-1; cols * rows], visible: true });
-    at
 }

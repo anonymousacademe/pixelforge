@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
+use crate::iso;
 use crate::sprite::{Sprite, Terrain};
 use crate::tilemap::{MapLayer, Tilemap};
 use crate::{Error, Result};
@@ -53,14 +54,7 @@ pub const SOURCE_ROLES: [&str; 5] = [
     "fill",
 ];
 
-/// A quarter of a tile (or, for iso, a sub-diamond of the floor).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quadrant {
-    TL,
-    TR,
-    BL,
-    BR,
-}
+pub use crate::iso::Quadrant;
 
 /// (quadrant, vertical neighbor, horizontal neighbor, diagonal neighbor, (qx, qy)).
 pub type QuadrantInfo = (Quadrant, usize, usize, usize, (usize, usize));
@@ -122,108 +116,6 @@ pub fn quadrant_role(mask: u8, quadrant: Quadrant) -> usize {
     }
 }
 
-// --- private copies of sprite/iso helpers ---------------------------------------------------
-
-/// Grow or crop the canvas, anchored top-left.
-// TODO(merge): dedupe with Sprite::resize if another helper adds one.
-fn resize(s: &mut Sprite, width: usize, height: usize) -> Result<()> {
-    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
-        return Err(Error::Invalid(
-            "Width and height must be between 1 and 4096".into(),
-        ));
-    }
-    let (ow, oh) = (s.width, s.height);
-    for layer in &mut s.cels {
-        for cel in layer {
-            let mut out = vec![0u8; width * height];
-            for y in 0..height.min(oh) {
-                for x in 0..width.min(ow) {
-                    out[y * width + x] = cel.pixels[y * ow + x];
-                }
-            }
-            cel.pixels = out;
-        }
-    }
-    s.width = width;
-    s.height = height;
-    Ok(())
-}
-
-type Point = (i32, i32);
-
-fn inside(poly: &[Point], px: f64, py: f64) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let ((x1, y1), (x2, y2)) = (poly[i], poly[(i + 1) % n]);
-        let (y1f, y2f) = (y1 as f64, y2 as f64);
-        if (y1f > py) != (y2f > py) {
-            let xc = x1 as f64 + (py - y1f) * (x2 - x1) as f64 / (y2f - y1f);
-            if px < xc {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
-/// Pixels whose centers lie inside the polygon.
-// TODO(merge): dedupe with iso::raster
-fn raster(poly: &[Point]) -> Vec<Point> {
-    let (x0, x1) = (
-        poly.iter().map(|p| p.0).min().unwrap_or(0),
-        poly.iter().map(|p| p.0).max().unwrap_or(0),
-    );
-    let (y0, y1) = (
-        poly.iter().map(|p| p.1).min().unwrap_or(0),
-        poly.iter().map(|p| p.1).max().unwrap_or(0),
-    );
-    let mut out = Vec::new();
-    for y in y0..y1 {
-        for x in x0..x1 {
-            if inside(poly, x as f64 + 0.5, y as f64 + 0.5) {
-                out.push((x, y));
-            }
-        }
-    }
-    out
-}
-
-/// Pixels of the floor diamond of a tile whose image is `img_h` tall.
-// TODO(merge): dedupe with iso::diamond_mask
-fn diamond_mask(tile_w: usize, tile_h: usize, img_h: usize) -> Vec<Point> {
-    let units = (tile_w / 4) as i32;
-    let (x, y) = ((tile_w / 2) as i32, img_h as i32 - tile_h as i32);
-    let poly = [
-        (x, y),
-        (x + 2 * units, y + units),
-        (x, y + 2 * units),
-        (x - 2 * units, y + units),
-    ];
-    raster(&poly)
-}
-
-/// Which grid-corner sub-diamond a floor pixel belongs to.
-// TODO(merge): dedupe with iso::quadrant_of
-fn quadrant_of(x: i32, y: i32, tile_w: usize, tile_h: usize, img_h: usize) -> Quadrant {
-    let (tw, th, ih) = (tile_w as f64, tile_h as f64, img_h as f64);
-    let (cx, cy) = (tw / 2.0, ih - th / 2.0);
-    let (dx, dy) = (
-        (x as f64 + 0.5 - cx) / (tw / 2.0),
-        (y as f64 + 0.5 - cy) / (th / 2.0),
-    );
-    let (gx, gy) = (dx + dy, dy - dx);
-    if gx < 0.0 && gy < 0.0 {
-        Quadrant::TL
-    } else if gx >= 0.0 && gy < 0.0 {
-        Quadrant::TR
-    } else if gx < 0.0 {
-        Quadrant::BL
-    } else {
-        Quadrant::BR
-    }
-}
-
 fn grid(s: &Sprite) -> Result<(usize, usize, usize, usize)> {
     s.tile_grid().ok_or_else(|| {
         Error::Invalid(format!(
@@ -277,7 +169,7 @@ pub fn generate_autotile(
         Some(i) => i,
         None => {
             let start = (cols * rows) as i32;
-            resize(s, s.width, s.height + masks.len().div_ceil(cols) * th)?;
+            s.resize(s.width, s.height + masks.len().div_ceil(cols) * th)?;
             let tiles = masks
                 .iter()
                 .enumerate()
@@ -350,9 +242,12 @@ fn generate_iso(s: &mut Sprite, terrain: &Terrain, source: &[i32]) -> Result<()>
     let [fw, fh] = s
         .iso_floor
         .ok_or_else(|| Error::Invalid("not an isometric tileset".into()))?;
-    let pixels: Vec<(i32, i32, Quadrant)> = diamond_mask(fw, fh, th)
+    let (iw, ih, it) = (fw as i64, fh as i64, th as i64);
+    let mut diamond: Vec<iso::Point> = iso::diamond_mask(iw, ih, it).into_iter().collect();
+    diamond.sort_by_key(|&(x, y)| (y, x));
+    let pixels: Vec<(i32, i32, Quadrant)> = diamond
         .into_iter()
-        .map(|(x, y)| (x, y, quadrant_of(x, y, fw, fh, th)))
+        .map(|(x, y)| (x as i32, y as i32, iso::quadrant_of(x, y, iw, ih, it)))
         .collect();
     let masks = blob_masks();
     let w = s.width;
@@ -575,8 +470,8 @@ pub fn tile_kind(ts: &Sprite, index: i32) -> Result<String> {
         return Ok("empty".into());
     }
     if let Some([fw, fh]) = ts.iso_floor {
-        let mask: HashSet<Point> = diamond_mask(fw, fh, th).into_iter().collect();
-        return Ok(if opaque.iter().all(|p| mask.contains(p)) {
+        let mask = iso::diamond_mask(fw as i64, fh as i64, th as i64);
+        return Ok(if opaque.iter().all(|&(x, y)| mask.contains(&(x as i64, y as i64))) {
             "floor"
         } else {
             "object"

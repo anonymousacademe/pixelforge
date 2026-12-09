@@ -1,8 +1,8 @@
 //! Sprites: indexed-color layers × frames. Tilesets are sprites with a tile size.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -39,7 +39,7 @@ pub struct Terrain {
     pub name: String,
     pub source: Vec<i32>,
     #[serde(default)]
-    pub tiles: BTreeMap<String, i32>,
+    pub tiles: IndexMap<String, i32>,
     #[serde(default)]
     pub kind: String,
 }
@@ -50,7 +50,7 @@ pub struct WallSet {
     pub name: String,
     pub style: Value,
     #[serde(default)]
-    pub tiles: BTreeMap<String, i32>,
+    pub tiles: IndexMap<String, i32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +69,7 @@ pub struct Sprite {
     pub tile_size: Option<[usize; 2]>,
     pub iso_floor: Option<[usize; 2]>,
     pub terrains: Vec<Terrain>,
-    pub tile_kinds: BTreeMap<String, String>,
+    pub tile_kinds: IndexMap<String, String>,
     pub wall_sets: Vec<WallSet>,
     /// Fields this version doesn't model yet (notes, slices, annotations, tile_props, ...),
     /// kept so saving never drops them.
@@ -103,7 +103,7 @@ struct Raw {
     #[serde(default)]
     iso_floor: Option<[usize; 2]>,
     #[serde(default)]
-    tile_kinds: BTreeMap<String, String>,
+    tile_kinds: IndexMap<String, String>,
     #[serde(default)]
     wall_sets: Vec<WallSet>,
     format: String,
@@ -133,6 +133,26 @@ impl Sprite {
     pub fn tile_origin(&self, index: usize) -> Option<(usize, usize)> {
         let (tw, th, cols, rows) = self.tile_grid()?;
         (index < cols * rows).then(|| ((index % cols) * tw, (index / cols) * th))
+    }
+
+    /// Grow or crop the canvas, keeping pixels anchored at the top-left (Python `Sprite.resize`).
+    pub fn resize(&mut self, width: usize, height: usize) -> Result<()> {
+        // Generous: high-res iso tilesets grow tall as terrains and wall sets append rows.
+        if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+            return Err(Error::Invalid("Width and height must be between 1 and 4096".into()));
+        }
+        let (ow, oh) = (self.width, self.height);
+        for cel in self.cels.iter_mut().flatten() {
+            let mut out = vec![0u8; width * height];
+            for y in 0..height.min(oh) {
+                let n = width.min(ow);
+                out[y * width..y * width + n].copy_from_slice(&cel.pixels[y * ow..y * ow + n]);
+            }
+            cel.pixels = out;
+        }
+        self.width = width;
+        self.height = height;
+        Ok(())
     }
 
     pub fn from_json(value: Value) -> Result<Sprite> {

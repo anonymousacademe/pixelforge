@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use pixelforge_core::{Orientation, Sprite, Tilemap};
 
-use crate::lighting::{Mask, PlacedUnit, cast_shadows, interior_cells, light_level};
+use crate::lighting::{Mask, PlacedUnit, cast_shadows, light_level};
+use pixelforge_core::autotile::is_roof;
+use pixelforge_core::walls::interior_cells;
 use crate::{Image, composite};
 
 #[derive(Clone, Debug)]
@@ -63,10 +65,6 @@ impl<'a> TileCache<'a> {
         }
         self.cache.get(&t)
     }
-}
-
-fn is_roof(t: &pixelforge_core::sprite::Terrain) -> bool {
-    t.kind == "roof" || t.name.starts_with("roof")
 }
 
 fn render_ortho(m: &Tilemap, ts: &Sprite, tiles: &mut TileCache, opts: &RenderOptions) -> Image {
@@ -169,7 +167,7 @@ fn render_iso(m: &Tilemap, ts: &Sprite, tiles: &mut TileCache, opts: &RenderOpti
         let mut lit = opts.lighting.then(|| Image::new(g.size.0, g.size.1));
         let mut floor = opts.shadows.then(|| Mask::new(g.size.0, g.size.1));
         let mut dark = (opts.lighting && opts.indoor > 0.0).then(|| Mask::new(g.size.0, g.size.1));
-        let inside = if dark.is_some() { interior_cells(m, ts, level) } else { HashSet::new() };
+        let inside = if dark.is_some() { interior_cells(m, ts, level).unwrap_or_default() } else { HashSet::new() };
         {
             let dst = lit.as_mut().unwrap_or(&mut out);
             for l in layers.iter().filter(|l| flat.contains(l.name.as_str())) {
