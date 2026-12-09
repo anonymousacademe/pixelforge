@@ -1,6 +1,7 @@
 //! pixelforge documents, readable and writable in the same JSON files as the Python version
 //! (`pixelforge/1` sprites, `pixelforge-map/1` maps), so existing art opens unchanged.
 
+pub mod autotile;
 pub mod color;
 pub mod ops;
 pub mod sprite;
