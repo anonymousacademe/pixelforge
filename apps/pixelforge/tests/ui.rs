@@ -36,6 +36,12 @@ fn browse_sprites_and_maps() {
     h.get_by_label("Level 0").click();
     h.run_steps(3);
     shot(&mut h, "map_base_level0");
+    h.get_by_label("Level 1").click();
+    h.get_by_label("Cutaway (lower walls in front of rooms)").click();
+    h.get_by_label("Shadows").click();
+    h.get_by_label("Lighting (dark rooms, light markers)").click();
+    h.run_steps(3);
+    shot(&mut h, "map_base_lit");
 
     h.get_by_label("fantasy_meadow  ·  fantasy_terrain").click();
     h.run_steps(3);

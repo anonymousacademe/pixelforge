@@ -5,6 +5,7 @@ pub mod autotile;
 pub mod color;
 pub mod iso;
 pub mod lint;
+pub mod markers;
 pub mod ops;
 pub mod palette;
 pub mod pyfmt;

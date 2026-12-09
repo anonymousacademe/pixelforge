@@ -380,10 +380,12 @@ def render_cases(rng: random.Random) -> list[dict]:
     out = []
     for m in [base, synth[0], synth[1]]:
         for top in range(m.level_count):
-            for cut in (True, False):
-                f = f"render_{m.name.replace(' ', '_')}_top{top}{'_cut' if cut else ''}.png"
-                tiles.render_map(m, ts, render.composite, top_level=top, cutaway=cut).save(OUT / f)
-                out.append({"file": f, "map": None if m is base else map_dict(m), "top_level": top, "cutaway": cut})
+            for cut, lit in ((True, False), (False, False), (True, True)):
+                f = f"render_{m.name.replace(' ', '_')}_top{top}{'_cut' if cut else ''}{'_lit' if lit else ''}.png"
+                # lit: shadows and lighting together with cutaway (ported separately, so checked together)
+                tiles.render_map(m, ts, render.composite, top_level=top, cutaway=cut, shadows=lit, lighting=lit).save(OUT / f)
+                out.append({"file": f, "map": None if m is base else map_dict(m), "top_level": top, "cutaway": cut,
+                            "shadows": lit, "lighting": lit})
     return out
 
 

@@ -17,7 +17,7 @@ use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 pub enum Doc {
     Sprite { s: Sprite, frame: usize, playing: bool, elapsed: f64, shown: Vec<bool>, ed: Box<Editor> },
-    Map { m: Tilemap, ts: Sprite, top_level: usize, hide_roofs: bool, cutaway: bool },
+    Map { m: Tilemap, ts: Sprite, top_level: usize, hide_roofs: bool, cutaway: bool, shadows: bool, lighting: bool },
 }
 
 pub struct Open {
@@ -150,11 +150,13 @@ impl App {
             DocKind::Map => Tilemap::load(&entry.path).and_then(|m| {
                 let ts_path = workspace::sprite_path(&dir, &m.tileset);
                 let ts = Sprite::load(&ts_path)?;
-                let (top_level, hide_roofs, cutaway) = match prev.map(|o| o.doc) {
-                    Some(Doc::Map { top_level, hide_roofs, cutaway, .. }) if keep_view => (top_level.min(m.level_count() - 1), hide_roofs, cutaway),
-                    _ => (m.level_count() - 1, false, false),
+                let (top_level, hide_roofs, cutaway, shadows, lighting) = match prev.map(|o| o.doc) {
+                    Some(Doc::Map { top_level, hide_roofs, cutaway, shadows, lighting, .. }) if keep_view => {
+                        (top_level.min(m.level_count() - 1), hide_roofs, cutaway, shadows, lighting)
+                    }
+                    _ => (m.level_count() - 1, false, false, false, false),
                 };
-                Ok((Doc::Map { m, ts, top_level, hide_roofs, cutaway }, vec![entry.path.clone(), ts_path]))
+                Ok((Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting }, vec![entry.path.clone(), ts_path]))
             }),
         };
         match result {
@@ -208,18 +210,23 @@ impl App {
         self.status = format!("Reloaded {} (changed on disk)", self.open.as_ref().map_or("", |o| o.entry.name.as_str()));
     }
 
-    #[allow(clippy::needless_update)] // lighting options are on the way
     fn render(o: &Open) -> Image {
         match &o.doc {
             Doc::Sprite { s, frame, shown, .. } => {
                 let layers: Vec<usize> = shown.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i).collect();
                 composite(s, *frame, Some(&layers))
             }
-            Doc::Map { m, ts, top_level, hide_roofs, cutaway } => render_map(
-                m,
-                ts,
-                &RenderOptions { top_level: Some(*top_level), hide_roofs: *hide_roofs, cutaway: *cutaway, ..Default::default() },
-            ),
+            Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting } => {
+                let opts = RenderOptions {
+                    top_level: Some(*top_level),
+                    hide_roofs: *hide_roofs,
+                    cutaway: *cutaway,
+                    shadows: *shadows,
+                    lighting: *lighting,
+                    ..Default::default()
+                };
+                render_map(m, ts, &opts)
+            }
         }
     }
 
@@ -302,7 +309,7 @@ impl App {
                     ui.separator();
                     changed |= sprite_tools(ui, s, frame, playing, shown, ed);
                 }
-                Doc::Map { m, ts, top_level, hide_roofs, cutaway } => {
+                Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting } => {
                     ui.heading(&m.name);
                     ui.label(format!("{} × {} cells, tileset {}", m.cols, m.rows, ts.name));
                     ui.label(format!("{:?}", m.orientation));
@@ -321,6 +328,10 @@ impl App {
                     }
                     if m.orientation == Orientation::Isometric && !ts.wall_sets.is_empty() {
                         changed |= ui.checkbox(cutaway, "Cutaway (lower walls in front of rooms)").changed();
+                    }
+                    if m.orientation == Orientation::Isometric {
+                        changed |= ui.checkbox(shadows, "Shadows").changed();
+                        changed |= ui.checkbox(lighting, "Lighting (dark rooms, light markers)").changed();
                     }
                     ui.label(RichText::new("Layers").strong());
                     for l in m.level_layers(*top_level).iter().rev() {

@@ -23,6 +23,8 @@ fn cutaway_renders_match_python() {
         let opts = RenderOptions {
             top_level: c["top_level"].as_u64().map(|t| t as usize),
             cutaway: c["cutaway"].as_bool().unwrap(),
+            shadows: c["shadows"].as_bool().unwrap_or(false),
+            lighting: c["lighting"].as_bool().unwrap_or(false),
             ..Default::default()
         };
         let got = render_map(&m, &ts, &opts);

@@ -1,9 +1,13 @@
 //! Turning documents into pixels: sprite frames and whole tilemaps.
 
 pub mod image;
+pub mod draw;
+pub mod lighting;
 pub mod map;
+pub mod markers;
 
 pub use image::Image;
+pub use lighting::PlacedUnit;
 pub use map::{RenderOptions, render_map};
 
 use pixelforge_core::Sprite;
