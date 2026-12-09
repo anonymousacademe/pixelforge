@@ -8,6 +8,4 @@ license.workspace = true
 [dependencies]
 pixelforge-core.workspace = true
 png.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

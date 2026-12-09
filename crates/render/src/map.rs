@@ -5,33 +5,52 @@ use std::collections::{HashMap, HashSet};
 
 use pixelforge_core::{Orientation, Sprite, Tilemap};
 
+use crate::lighting::{Mask, PlacedUnit, cast_shadows, interior_cells, light_level};
 use crate::{Image, composite};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RenderOptions {
     /// Isometric: draw levels up to this one (X-COM style); None = all.
     pub top_level: Option<usize>,
     /// Orthogonal: leave out the roof layers, to see inside buildings.
     pub hide_roofs: bool,
+    /// Isometric: shade the floor pixels that walls and objects shadow.
+    pub shadows: bool,
+    /// Isometric: darken cells enclosed by walls and screen in the "light" markers.
+    pub lighting: bool,
+    /// Isometric lighting: how much darker rooms get (0 = not at all).
+    pub indoor: f64,
+    /// Isometric: characters drawn in their cells, for previews.
+    pub units: Vec<PlacedUnit>,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        RenderOptions { top_level: None, hide_roofs: false, shadows: false, lighting: false, indoor: 0.25, units: Vec::new() }
+    }
 }
 
 pub fn render_map(m: &Tilemap, ts: &Sprite, opts: &RenderOptions) -> Image {
     let sheet = composite(ts, 0, None);
-    let mut tiles = TileCache { ts, sheet, cache: HashMap::new() };
+    let mut tiles = TileCache::new(ts, sheet);
     match m.orientation {
         Orientation::Orthogonal => render_ortho(m, ts, &mut tiles, opts),
         Orientation::Isometric => render_iso(m, ts, &mut tiles, opts),
     }
 }
 
-struct TileCache<'a> {
+pub(crate) struct TileCache<'a> {
     ts: &'a Sprite,
     sheet: Image,
     cache: HashMap<i32, Image>,
 }
 
-impl TileCache<'_> {
-    fn get(&mut self, t: i32) -> Option<&Image> {
+impl<'a> TileCache<'a> {
+    pub(crate) fn new(ts: &'a Sprite, sheet: Image) -> TileCache<'a> {
+        TileCache { ts, sheet, cache: HashMap::new() }
+    }
+
+    pub(crate) fn get(&mut self, t: i32) -> Option<&Image> {
         if t < 0 || t as usize >= self.ts.tile_count() {
             return None;
         }
@@ -105,11 +124,35 @@ impl IsoGeom {
     }
 }
 
+/// Draw one tile of a cell onto `dst`, keeping the shadow floor mask and the indoor mask in step.
+#[allow(clippy::too_many_arguments)]
+fn put(
+    dst: &mut Image,
+    floor: &mut Option<Mask>,
+    dark: &mut Option<Mask>,
+    inside: &HashSet<(usize, usize)>,
+    img: Option<&Image>,
+    cell: (usize, usize),
+    pos: (i64, i64),
+    is_flat: bool,
+) {
+    let Some(img) = img else { return };
+    dst.alpha_composite(img, pos.0, pos.1);
+    if let (Some(floor), true) = (floor.as_mut(), is_flat) {
+        floor.paste_solid(255, pos, img); // the pixels shadows may land on
+    }
+    if let Some(dark) = dark.as_mut() {
+        // 255 inside rooms, 0 wherever a tile from outside is drawn over
+        dark.paste_solid(if inside.contains(&cell) { 255 } else { 0 }, pos, img);
+    }
+}
+
 fn render_iso(m: &Tilemap, ts: &Sprite, tiles: &mut TileCache, opts: &RenderOptions) -> Image {
     let Some(g) = IsoGeom::new(m, ts) else { return Image::new(1, 1) };
     let mut out = Image::new(g.size.0, g.size.1);
     let flat: HashSet<&str> = ["floor", "shadow"].into_iter().chain(ts.terrains.iter().map(|t| t.name.as_str())).collect();
     let last = opts.top_level.map_or(m.level_count() - 1, |t| t.min(m.level_count() - 1));
+    let mut shade = HashMap::new();
     for level in 0..=last {
         // The top shown level's ceiling (edges of the floor above) hides with the floors above.
         let layers: Vec<_> = m
@@ -117,27 +160,47 @@ fn render_iso(m: &Tilemap, ts: &Sprite, tiles: &mut TileCache, opts: &RenderOpti
             .iter()
             .filter(|l| l.visible && !(l.name == "ceiling" && level == last && last < m.level_count() - 1))
             .collect();
-        for l in layers.iter().filter(|l| flat.contains(l.name.as_str())) {
-            for y in 0..m.rows {
-                for x in 0..m.cols {
-                    if let Some(img) = tiles.get(l.get(m.cols, x, y)) {
-                        let (px, py) = g.cell_xy(x, y, level);
-                        out.alpha_composite(img, px, py);
+        // With lighting each level is drawn on its own image, lit, then laid over the rest.
+        let mut lit = opts.lighting.then(|| Image::new(g.size.0, g.size.1));
+        let mut floor = opts.shadows.then(|| Mask::new(g.size.0, g.size.1));
+        let mut dark = (opts.lighting && opts.indoor > 0.0).then(|| Mask::new(g.size.0, g.size.1));
+        let inside = if dark.is_some() { interior_cells(m, ts, level) } else { HashSet::new() };
+        {
+            let dst = lit.as_mut().unwrap_or(&mut out);
+            for l in layers.iter().filter(|l| flat.contains(l.name.as_str())) {
+                for y in 0..m.rows {
+                    for x in 0..m.cols {
+                        put(dst, &mut floor, &mut dark, &inside, tiles.get(l.get(m.cols, x, y)), (x, y), g.cell_xy(x, y, level), true);
                     }
                 }
+            }
+            let upright: Vec<_> = layers.iter().filter(|l| !flat.contains(l.name.as_str())).copied().collect();
+            if let Some(floor) = floor.as_ref() {
+                let casters: Vec<_> = upright.iter().copied().filter(|l| l.name != "ceiling").collect();
+                cast_shadows(m, &g, level, &casters, tiles, &mut shade, floor, dst);
+            }
+            for d in 0..m.cols + m.rows - 1 {
+                for x in d.saturating_sub(m.rows - 1)..m.cols.min(d + 1) {
+                    let y = d - x;
+                    for l in &upright {
+                        put(dst, &mut floor, &mut dark, &inside, tiles.get(l.get(m.cols, x, y)), (x, y), g.cell_xy(x, y, level), false);
+                    }
+                    for u in opts.units.iter().filter(|u| (u.x, u.y, u.level) == (x, y, level)) {
+                        let (cx, cy) = g.cell_xy(x, y, level);
+                        let (ux, uy) = (cx + (g.floor_w / 2) as i64 - u.pivot.0, cy + g.tile_h as i64 - (g.floor_h / 2) as i64 - u.pivot.1);
+                        dst.alpha_composite(&u.image, ux, uy);
+                        if let Some(dark) = dark.as_mut() {
+                            dark.paste_solid(if inside.contains(&(x, y)) { 255 } else { 0 }, (ux, uy), &u.image);
+                        }
+                    }
+                }
+            }
+            if opts.lighting {
+                light_level(m, ts, level, dst, dark.as_ref(), opts.indoor);
             }
         }
-        let upright: Vec<_> = layers.iter().filter(|l| !flat.contains(l.name.as_str())).collect();
-        for d in 0..m.cols + m.rows - 1 {
-            for x in d.saturating_sub(m.rows - 1)..m.cols.min(d + 1) {
-                let y = d - x;
-                for l in &upright {
-                    if let Some(img) = tiles.get(l.get(m.cols, x, y)) {
-                        let (px, py) = g.cell_xy(x, y, level);
-                        out.alpha_composite(img, px, py);
-                    }
-                }
-            }
+        if let Some(lit) = lit {
+            out.alpha_composite(&lit, 0, 0);
         }
     }
     out
