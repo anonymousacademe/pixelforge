@@ -2,8 +2,13 @@
 //! (`pixelforge/1` sprites, `pixelforge-map/1` maps), so existing art opens unchanged.
 
 pub mod color;
+pub mod lint;
 pub mod ops;
+pub mod palette;
+pub mod pyfmt;
 pub mod sprite;
+pub mod template;
+pub mod tiled;
 pub mod tilemap;
 pub mod workspace;
 
