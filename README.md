@@ -43,6 +43,18 @@ Keys (close to Aseprite's):
 | Animation | `Enter` play/pause, `←`/`→` (or `,`/`.`) frames |
 | Maps | `B` paint, `U` box (fill, or a room with a wall brush), `E` erase top tile, `I` pick a brush, `M` markers; right button removes what the brush paints; `Alt`+click picks; `Delete` removes the selected marker; `PgUp`/`PgDn` levels |
 
+## RPG demo (LÖVE)
+
+`game/` is a small top-down RPG that plays what pixelforge exports. You walk on a grid, talk to
+NPCs, read signs, open chests, take doors between maps, and fight turn-based battles in encounter
+zones. Everything you meet is placed as markers in the editor. Its art is a pixelforge workspace
+in `game/art`.
+
+```sh
+game/build.sh && love game     # export game/art to game/assets, then play (arrows/WASD, Space)
+game/test/run.sh [shots-dir]   # scripted playthrough with screenshots; needs love 11.5 and a display
+```
+
 ## Layout
 
 | Crate | What |
@@ -51,10 +63,11 @@ Keys (close to Aseprite's):
 | `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA, and the game export. |
 | `apps/pixelforge` | The desktop app (egui). |
 | `apps/pixelforge-cli` | Command line: list, render, export. Will host the MCP server. |
+| `game` | The LÖVE RPG demo (Lua) and its art. |
 
 Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, the
 MCP server, the map editor's stairs brush and templates, and stairs links in the game export.
-Next: the LÖVE runtime and RPG demo that load the export.
+Next: real character art (walk cycles), stairs in the export, live reload into the game.
 
 ## Tests
 
