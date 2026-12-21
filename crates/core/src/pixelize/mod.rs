@@ -10,6 +10,7 @@ pub mod pil;
 pub mod pipeline;
 pub mod presets;
 pub mod raster;
+pub mod recipe;
 pub mod sheet;
 pub mod sketch;
 
@@ -21,6 +22,7 @@ pub use pipeline::{
     auto_slice, cutout, integer_scale, pixelize, pixelize_sheet,
 };
 pub use raster::{Rgb, RgbaImage};
+pub use recipe::{Recipe, Slicing};
 pub use sheet::{Rect, grid_rects};
 pub use sketch::{SketchBackground, SketchOptions, pixelize_sketch};
 

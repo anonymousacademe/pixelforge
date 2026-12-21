@@ -3,7 +3,7 @@
 //! repeat every p px; a confidence gate decides whether to trust it (FINDINGS §5.2, §6 stage 2).
 
 /// Detected (or given) grid, in the coordinates of the image it was measured on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Grid {
     /// Square cell size in px.
     pub period: f32,

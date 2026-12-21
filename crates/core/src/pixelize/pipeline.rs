@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::background;
 use super::colors::{self, RampLab};
 use super::grid::{self, Grid};
@@ -16,7 +18,8 @@ use crate::color::{MAX_COLORS, Rgba, to_hex};
 use crate::{Error, Result, Sprite};
 
 /// What the source image is; decides the path through the pipeline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     /// A high-res flat illustration from a general model: median colour per cell.
     #[default]
@@ -33,7 +36,8 @@ pub enum SourceKind {
     TruePixels,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Target {
     /// Aspect-fit inside w×h, keeping the margin.
     Fit { w: usize, h: usize },
@@ -45,7 +49,8 @@ pub enum Target {
     Scale(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GridMode {
     /// Detect, and use it if confidence ≥ `min_conf` (default: 0.30 PNG, 0.45 JPEG).
     Auto { min_conf: Option<f32> },
@@ -56,14 +61,16 @@ pub enum GridMode {
 
 /// A named dark → light run of palette colours; `weights` = share of pixels per step (empty =
 /// even).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ramp {
     pub name: String,
     pub colors: Vec<Rgba>,
+    #[serde(default)]
     pub weights: Vec<f32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaletteMode {
     /// Snap to these colours (the project palette).
     Lock(Vec<Rgba>),
@@ -73,7 +80,8 @@ pub enum PaletteMode {
     Ramps(Vec<Ramp>),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Background {
     /// The image's alpha if it has one, else a flood from the border that follows gradients.
     #[default]
@@ -85,7 +93,8 @@ pub enum Background {
     Keep,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outline {
     #[default]
     None,
@@ -96,7 +105,8 @@ pub enum Outline {
     Selective,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Cleanup {
     /// Pixels matching none of their 4 neighbours take the neighbours' majority.
     pub orphans: bool,
@@ -112,7 +122,8 @@ impl Default for Cleanup {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dither {
     #[default]
     None,
@@ -120,7 +131,8 @@ pub enum Dither {
     FloydSteinberg,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PixelizeOptions {
     pub source: SourceKind,
     pub target: Target,
@@ -157,7 +169,8 @@ impl Default for PixelizeOptions {
 }
 
 /// How sheet frames are laid out in the sprite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Layout {
     /// One animation frame per slice.
     Frames,

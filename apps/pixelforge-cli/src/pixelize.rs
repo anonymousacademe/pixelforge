@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use pixelforge_core::color::parse_hex;
 use pixelforge_core::pixelize::presets::{self, named_palette, parse_colors, parse_ramp};
-use pixelforge_core::pixelize::{
-    Background, Dither, GridMode, Layout, Outline, PaletteMode, PixelizeOptions, Rect, RgbaImage, SourceKind, Target, auto_slice, grid_rects, pixelize, pixelize_sheet,
-};
+use pixelforge_core::pixelize::{Background, Dither, GridMode, Layout, Outline, PaletteMode, PixelizeOptions, Recipe, Rect, RgbaImage, Slicing, SourceKind, Target};
 use pixelforge_core::workspace;
 use pixelforge_render::decode::decode_file;
 use pixelforge_render::{Image, composite};
@@ -211,23 +209,21 @@ fn options(a: &PixelizeArgs, dir: &Path, lossy: bool) -> Res<PixelizeOptions> {
     Ok(o)
 }
 
-fn slices(a: &PixelizeArgs, img: &RgbaImage, o: &PixelizeOptions) -> Res<Option<Vec<Rect>>> {
+fn slicing(a: &PixelizeArgs) -> Res<Option<Slicing>> {
     let Some(s) = &a.slice else { return Ok(None) };
     if let Some(rest) = s.strip_prefix("grid:") {
         let (spec, gutter) = rest.split_once('/').unwrap_or((rest, "0,0"));
         let (cr, offset) = spec.split_once('+').unwrap_or((spec, "0,0"));
         let (cols, rows) = wxh(cr)?;
         let (off, gut): (Vec<usize>, Vec<usize>) = (nums(offset)?, nums(gutter)?);
-        let r = grid_rects(img.width, img.height, cols, rows, (off[0], off[1]), (gut[0], gut[1]));
-        return if r.is_empty() { Err("the slice grid doesn't fit the image".into()) } else { Ok(Some(r)) };
+        if off.len() != 2 || gut.len() != 2 {
+            return Err("grid slicing: offset and gutter take two numbers each".into());
+        }
+        return Ok(Some(Slicing::Grid { cols, rows, offset: (off[0], off[1]), gutter: (gut[0], gut[1]) }));
     }
     if s == "auto" || s.starts_with("auto:") {
         let gap = s.strip_prefix("auto:").map(str::parse).transpose()?.unwrap_or(4);
-        let r = auto_slice(img, o, gap)?;
-        if r.is_empty() {
-            return Err("no slices found".into());
-        }
-        return Ok(Some(r));
+        return Ok(Some(Slicing::Auto { gap }));
     }
     Err(format!("unknown slice {s:?}: use grid:COLSxROWS[+OX,OY][/GX,GY] or auto[:GAP]").into())
 }
@@ -246,23 +242,19 @@ pub fn run(dir: &Path, a: PixelizeArgs) -> Res<()> {
         }
         let name = a.name.clone().filter(|_| !many).unwrap_or_else(|| out.file_stem().and_then(|s| s.to_str()).unwrap_or(&stem).to_string());
         let decoded = decode_file(input)?;
-        let mut img = RgbaImage::from_raw(decoded.image.width, decoded.image.height, decoded.image.data)?;
+        let img = RgbaImage::from_raw(decoded.image.width, decoded.image.height, decoded.image.data)?;
+        let mut recipe = Recipe::new(Recipe::source_for(input, dir), options(&a, dir, decoded.lossy)?);
         if let Some(c) = &a.crop {
             let v: Vec<usize> = nums(c)?;
             if v.len() != 4 {
                 return Err("--crop takes X,Y,W,H".into());
             }
-            img = img.crop(v[0], v[1], v[2], v[3]);
+            recipe.crop = Some(Rect::new(v[0], v[1], v[2], v[3]));
         }
-        let o = options(&a, dir, decoded.lossy)?;
+        recipe.slicing = slicing(&a)?;
+        recipe.layout = a.tiles.map_or(Layout::Frames, |columns| Layout::Tiles { columns });
         let started = std::time::Instant::now();
-        let result = match slices(&a, &img, &o)? {
-            Some(rects) => {
-                let layout = a.tiles.map_or(Layout::Frames, |columns| Layout::Tiles { columns });
-                pixelize_sheet(&img, &name, &rects, &o, layout)?
-            }
-            None => pixelize(&img, &name, &o)?,
-        };
+        let result = recipe.apply(&img, &name)?;
         let ms = started.elapsed().as_millis();
         result.sprite.save(&out)?;
         let s = &result.sprite;

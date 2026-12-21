@@ -4,7 +4,7 @@
 use super::raster::Plane;
 
 /// A rectangle in source pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x: usize,
     pub y: usize,
