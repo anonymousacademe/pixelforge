@@ -10,7 +10,9 @@ the same JSON files, so an existing `art/` folder opens unchanged.
 
 **Status: early editor.** Draw and animate sprites: pencil, eraser, line, rectangle,
 ellipse, fill and color picker; palette editing; layers and frames; undo/redo; save back to
-the same JSON files. Maps (isometric levels, roofs) are view-only for now. Edits made by Claude
+the same JSON files. Edit maps: paint autotiled terrain, tiles and decorations, build rooms of
+auto-joining walls on isometric levels, erase, and place markers (spawns, doors, NPCs...) with
+names and properties; layers are picked for you, or paint on one by hand. Edits made by Claude
 or the Python tools appear live; if you have unsaved edits when a file changes on disk, the
 app keeps yours and tells you (Save keeps them, Revert loads the file).
 
@@ -31,19 +33,19 @@ Keys (close to Aseprite's):
 | Edit | `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y` redo, `Ctrl+S` save |
 | View | `Space`+drag or middle-drag pans, scroll zooms, `F` fit, `1` actual size, `+`/`-`, `Ctrl+G` pixel grid |
 | Animation | `Enter` play/pause, `←`/`→` (or `,`/`.`) frames |
-| Maps | drag pans, `PgUp`/`PgDn` levels |
+| Maps | `B` paint, `U` box (fill, or a room with a wall brush), `E` erase top tile, `I` pick a brush, `M` markers; right button removes what the brush paints; `Alt`+click picks; `Delete` removes the selected marker; `PgUp`/`PgDn` levels |
 
 ## Layout
 
 | Crate | What |
 |---|---|
-| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, cutaway, lint, palette ramps, templates, markers, Tiled export. No UI. |
+| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export. No UI. |
 | `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA. |
 | `apps/pixelforge` | The desktop app (egui). |
 | `apps/pixelforge-cli` | Command line: list, render. Will host batch export and the MCP server. |
 
-Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, and
-the MCP server. Next: map editing in the app and a game-ready export for LÖVE.
+Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, the
+MCP server, and the map editor's stairs brush and templates. Next: a game-ready export for LÖVE.
 
 ## Tests
 
@@ -59,8 +61,9 @@ cargo test
   Python outputs in `tests/golden_<area>/`, made by `reference/golden_<area>.py` (same command).
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
-- `apps/pixelforge/tests/edit.rs`: draws with the mouse off-screen, undoes, redoes and saves,
-  on a temporary copy of the fixtures.
+- `apps/pixelforge/tests/edit.rs` and `mapedit.rs`: draw on a sprite and edit maps with the
+  mouse off-screen (terrain, walls, erasing, markers), undo, redo and save, on a temporary copy
+  of the fixtures.
 
 Fixtures in `tests/fixtures/art/` are copies of the Python repo's committed demo art.
 

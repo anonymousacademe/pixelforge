@@ -1,15 +1,17 @@
-//! pixelforge desktop app: browse a workspace, draw and animate sprites, view maps (with
-//! levels), and see edits made elsewhere live. The window lives in main.rs; this library is
+//! pixelforge desktop app: browse a workspace, draw and animate sprites, edit maps (with
+//! levels and markers), and see edits made elsewhere live. The window lives in main.rs; this library is
 //! the app itself, so tests can drive it.
 
 mod canvas;
 pub mod editor;
+pub mod mapeditor;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, RichText, TextureHandle, TextureOptions};
 use editor::{Editor, Tool};
+use mapeditor::{MapEditor, MapTool};
 use pixelforge_core::color::{grid_char, to_hex};
 use pixelforge_core::workspace::{self, DocEntry, DocKind};
 use pixelforge_core::{Orientation, Sprite, Tilemap};
@@ -17,7 +19,7 @@ use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 pub enum Doc {
     Sprite { s: Sprite, frame: usize, playing: bool, elapsed: f64, shown: Vec<bool>, ed: Box<Editor> },
-    Map { m: Tilemap, ts: Sprite, top_level: usize, hide_roofs: bool, cutaway: bool, shadows: bool, lighting: bool },
+    Map { m: Tilemap, ts: Sprite, top_level: usize, hide_roofs: bool, cutaway: bool, shadows: bool, lighting: bool, ed: Box<MapEditor> },
 }
 
 pub struct Open {
@@ -31,7 +33,10 @@ pub struct Open {
 
 impl Open {
     pub fn unsaved(&self) -> bool {
-        matches!(&self.doc, Doc::Sprite { ed, .. } if ed.unsaved)
+        match &self.doc {
+            Doc::Sprite { ed, .. } => ed.unsaved,
+            Doc::Map { ed, .. } => ed.unsaved,
+        }
     }
 
     fn rewatch(&mut self) {
@@ -150,13 +155,15 @@ impl App {
             DocKind::Map => Tilemap::load(&entry.path).and_then(|m| {
                 let ts_path = workspace::sprite_path(&dir, &m.tileset);
                 let ts = Sprite::load(&ts_path)?;
+                let mut ed = Box::new(MapEditor::new(&ts));
                 let (top_level, hide_roofs, cutaway, shadows, lighting) = match prev.map(|o| o.doc) {
-                    Some(Doc::Map { top_level, hide_roofs, cutaway, shadows, lighting, .. }) if keep_view => {
+                    Some(Doc::Map { top_level, hide_roofs, cutaway, shadows, lighting, ed: old, .. }) if keep_view => {
+                        ed.keep_tools(&old, &ts);
                         (top_level.min(m.level_count() - 1), hide_roofs, cutaway, shadows, lighting)
                     }
                     _ => (m.level_count() - 1, false, false, false, false),
                 };
-                Ok((Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting }, vec![entry.path.clone(), ts_path]))
+                Ok((Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting, ed }, vec![entry.path.clone(), ts_path]))
             }),
         };
         match result {
@@ -173,10 +180,12 @@ impl App {
 
     pub fn save(&mut self) {
         let Some(o) = &mut self.open else { return };
-        let Doc::Sprite { s, ed, .. } = &mut o.doc else { return };
-        match s.save(&o.entry.path) {
+        let saved = match &mut o.doc {
+            Doc::Sprite { s, ed, .. } => s.save(&o.entry.path).map(|()| ed.unsaved = false),
+            Doc::Map { m, ed, .. } => m.save(&o.entry.path).map(|()| ed.unsaved = false),
+        };
+        match saved {
             Ok(()) => {
-                ed.unsaved = false;
                 self.status = format!("Saved {}", o.entry.path.display());
                 o.rewatch();
             }
@@ -216,7 +225,7 @@ impl App {
                 let layers: Vec<usize> = shown.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i).collect();
                 composite(s, *frame, Some(&layers))
             }
-            Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting } => {
+            Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting, .. } => {
                 let opts = RenderOptions {
                     top_level: Some(*top_level),
                     hide_roofs: *hide_roofs,
@@ -309,42 +318,42 @@ impl App {
                     ui.separator();
                     changed |= sprite_tools(ui, s, frame, playing, shown, ed);
                 }
-                Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting } => {
+                Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting, ed } => {
                     ui.heading(&m.name);
-                    ui.label(format!("{} × {} cells, tileset {}", m.cols, m.rows, ts.name));
-                    ui.label(format!("{:?}", m.orientation));
-                    ui.label(RichText::new("Map editing comes in a later phase; this view updates live.").small().weak());
-                    ui.separator();
-                    if m.level_count() > 1 {
-                        ui.label(RichText::new("Levels").strong());
-                        ui.label(RichText::new("Levels above the one shown are hidden").small().weak());
-                        for lv in (0..m.level_count()).rev() {
-                            changed |= ui.radio_value(top_level, lv, format!("Level {lv}")).changed();
+                    ui.label(format!("{} × {} cells, {:?}, tileset {}", m.cols, m.rows, m.orientation, ts.name));
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(ed.unsaved, egui::Button::new("Save")).on_hover_text("Ctrl+S").clicked() {
+                            save = true;
                         }
-                        ui.separator();
-                    }
-                    if m.orientation == Orientation::Orthogonal && ts.terrains.iter().any(|t| t.kind == "roof" || t.name.starts_with("roof")) {
-                        changed |= ui.checkbox(hide_roofs, "Hide roofs").changed();
-                    }
-                    if m.orientation == Orientation::Isometric && !ts.wall_sets.is_empty() {
-                        changed |= ui.checkbox(cutaway, "Cutaway (lower walls in front of rooms)").changed();
-                    }
-                    if m.orientation == Orientation::Isometric {
-                        changed |= ui.checkbox(shadows, "Shadows").changed();
-                        changed |= ui.checkbox(lighting, "Lighting (dark rooms, light markers)").changed();
-                    }
-                    ui.label(RichText::new("Layers").strong());
-                    for l in m.level_layers(*top_level).iter().rev() {
-                        ui.label(format!("{}{}", l.name, if l.visible { "" } else { "  (hidden)" }));
-                    }
-                    if !m.markers.is_empty() {
-                        ui.separator();
-                        ui.label(format!("{} markers", m.markers.len()));
-                    }
+                        if ui.add_enabled(ed.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                            changed |= ed.undo(m);
+                        }
+                        if ui.add_enabled(ed.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+                            changed |= ed.redo(m);
+                        }
+                        if ed.unsaved && ui.button("Revert").clicked() {
+                            action = Some(Pending::Revert);
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if m.orientation == Orientation::Orthogonal && ts.terrains.iter().any(pixelforge_core::autotile::is_roof) {
+                            changed |= ui.checkbox(hide_roofs, "Hide roofs").changed();
+                        }
+                        if m.orientation == Orientation::Isometric && !ts.wall_sets.is_empty() {
+                            changed |= ui.checkbox(cutaway, "Cutaway").on_hover_text("Lower walls in front of rooms").changed();
+                        }
+                        if m.orientation == Orientation::Isometric {
+                            changed |= ui.checkbox(shadows, "Shadows").changed();
+                            changed |= ui.checkbox(lighting, "Lighting").on_hover_text("Dark rooms, light markers").changed();
+                        }
+                    });
+                    ui.separator();
+                    changed |= mapeditor::map_tools(ui, m, ts, top_level, ed);
+                    *top_level = (*top_level).min(m.level_count() - 1);
                 }
             }
             ui.separator();
-            ui.checkbox(grid, "Pixel grid (Ctrl+G)");
+            ui.checkbox(grid, "Grid (Ctrl+G)");
         });
         o.dirty |= changed;
         if save {
@@ -410,7 +419,25 @@ impl App {
                     o.dirty = true;
                 }
             }
-            Doc::Map { m, top_level, .. } => {
+            Doc::Map { m, top_level, ed, .. } => {
+                if cmd(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || cmd(Modifiers::COMMAND, Key::Y) {
+                    o.dirty |= ed.redo(m);
+                }
+                if cmd(Modifiers::COMMAND, Key::Z) {
+                    o.dirty |= ed.undo(m);
+                }
+                for t in MapTool::ALL {
+                    if plain(Key::from_name(t.key()).expect("tool keys are letters")) {
+                        ed.tool = t;
+                    }
+                }
+                if (plain(Key::Delete) || plain(Key::Backspace))
+                    && let Some(i) = ed.selected
+                {
+                    ed.delete_marker(m, i);
+                    o.dirty = true;
+                }
+                *top_level = (*top_level).min(m.level_count() - 1);
                 if plain(Key::PageUp) && *top_level + 1 < m.level_count() {
                     *top_level += 1;
                     o.dirty = true;
@@ -442,6 +469,9 @@ impl App {
 
     /// Mouse painting on the canvas. Returns a warning for the status bar, if any.
     fn paint(o: &mut Open, ctx: &egui::Context, hover: &canvas::Hover) -> Option<String> {
+        if let Doc::Map { .. } = o.doc {
+            return Self::paint_map(o, ctx, hover);
+        }
         let Doc::Sprite { s, frame, shown, ed, playing, .. } = &mut o.doc else { return None };
         let (pressed, down, alt) = ctx.input(|i| {
             let p = &i.pointer;
@@ -470,6 +500,48 @@ impl App {
             o.dirty |= ed.begin(s, *frame, shown, tool, p, secondary);
         }
         warn
+    }
+
+    /// Mouse editing on a map: cells under the pointer on the level shown.
+    fn paint_map(o: &mut Open, ctx: &egui::Context, hover: &canvas::Hover) -> Option<String> {
+        let Doc::Map { m, ts, top_level, hide_roofs, ed, .. } = &mut o.doc else { return None };
+        let level = *top_level;
+        let (pressed, down, alt) = ctx.input(|i| {
+            let p = &i.pointer;
+            let pressed = [p.button_pressed(egui::PointerButton::Primary), p.button_pressed(egui::PointerButton::Secondary)];
+            (pressed, p.primary_down() || p.secondary_down(), i.modifiers.alt)
+        });
+        let grid = hover.point.map(|(x, y)| pixelforge_core::markers::grid_at(m, ts, x as f64 + 0.5, y as f64 + 0.5, level));
+        let cell = grid.map(|(gx, gy)| (gx.floor() as i64, gy.floor() as i64));
+        ed.hover = cell.filter(|_| hover.over && !hover.panning);
+        let result = if ed.stroking() {
+            match cell {
+                Some(c) if down => ed.drag(m, ts, level, c),
+                _ if down => Ok(false),
+                _ => ed.end(m, ts, level, grid),
+            }
+        } else if hover.over
+            && !hover.panning
+            && let Some(c) = cell
+            && let Some(secondary) = [false, true].into_iter().find(|&b| pressed[usize::from(b)])
+        {
+            if *hide_roofs && !secondary && ed.tool != MapTool::Erase && ed.paints_roof(ts) {
+                *hide_roofs = false; // painting a roof you can't see
+            }
+            ed.begin(m, ts, level, c, secondary, alt)
+        } else {
+            Ok(false)
+        };
+        match result {
+            Ok(changed) => {
+                if changed {
+                    o.dirty = true;
+                    ctx.request_repaint(); // so the inspector shows the change next frame
+                }
+                None
+            }
+            Err(e) => Some(format!("Couldn't edit the map: {e}")),
+        }
     }
 
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
@@ -504,8 +576,11 @@ impl App {
                 if self.unsaved() {
                     return; // the save failed; the status bar says why
                 }
-            } else if let Some(Open { doc: Doc::Sprite { ed, .. }, .. }) = &mut self.open {
-                ed.unsaved = false;
+            } else if let Some(o) = &mut self.open {
+                match &mut o.doc {
+                    Doc::Sprite { ed, .. } => ed.unsaved = false,
+                    Doc::Map { ed, .. } => ed.unsaved = false,
+                }
             }
             self.perform(p);
         }
@@ -719,14 +794,17 @@ impl eframe::App for App {
             if o.dirty {
                 Self::refresh(o, &tex);
             }
-            let edit = matches!(o.doc, Doc::Sprite { .. });
-            let tile_grid = match &o.doc {
-                Doc::Sprite { s, .. } => s.tile_size,
-                Doc::Map { m, ts, .. } if m.orientation == Orientation::Orthogonal => ts.tile_size,
-                Doc::Map { .. } => None,
+            let overlay = match &mut o.doc {
+                Doc::Sprite { s, .. } => canvas::Overlay { grid: self.grid, tile_grid: s.tile_size, pixel_cursor: true, ..Default::default() },
+                Doc::Map { m, ts, top_level, ed, .. } => {
+                    let mut ov = ed.overlay(&ctx, m, ts, *top_level);
+                    if m.orientation == Orientation::Orthogonal && self.grid {
+                        ov.tile_grid = ts.tile_size;
+                    }
+                    ov
+                }
             };
-            let overlay = canvas::Overlay { grid: self.grid && edit, tile_grid };
-            let hover = canvas::show(ui, &mut self.view, &tex, &self.checker, &overlay, edit);
+            let hover = canvas::show(ui, &mut self.view, &tex, &self.checker, &overlay, true);
             if !pending {
                 warn = Self::paint(o, &ctx, &hover);
             }
@@ -740,11 +818,17 @@ impl eframe::App for App {
                         let idx = Editor::pick(s, *frame, shown, x as i64, y as i64).unwrap_or(0);
                         format!("{x}, {y}   {}", if idx == 0 { "transparent".into() } else { to_hex(s.color(idx)) })
                     }
-                    Doc::Map { m, ts, .. } if m.orientation == Orientation::Orthogonal => {
-                        let [tw, th] = ts.tile_size.unwrap_or([1, 1]);
-                        format!("cell {}, {}", x / tw, y / th)
-                    }
-                    Doc::Map { .. } => format!("{x}, {y} px"),
+                    Doc::Map { .. } => String::new(),
+                };
+            }
+            if let Doc::Map { m, top_level, ed, .. } = &o.doc
+                && let Some((x, y)) = ed.hover.filter(|&(x, y)| x >= 0 && y >= 0 && (x as usize) < m.cols && (y as usize) < m.rows)
+            {
+                let (x, y) = (x as usize, y as usize);
+                let layers = m.level_layers(*top_level);
+                hover_text = match pixelforge_core::mapedit::top_layer_at(layers, m.cols, x, y) {
+                    Some(li) => format!("cell {x}, {y}   tile {} on \"{}\"", layers[li].cells[y * m.cols + x], layers[li].name),
+                    None => format!("cell {x}, {y}   empty"),
                 };
             }
         });

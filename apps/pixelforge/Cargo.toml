@@ -10,6 +10,7 @@ pixelforge-core.workspace = true
 pixelforge-render.workspace = true
 eframe = "0.38"
 rfd = "0.18"
+serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

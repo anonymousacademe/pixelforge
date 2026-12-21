@@ -124,6 +124,25 @@ pub fn cell_px(m: &Tilemap, ts: &Sprite, gx: f64, gy: f64, level: usize) -> (f64
     (ox + fw / 2.0 + (gx - gy) * fw / 2.0, oy + (gx + gy) * fh / 2.0 - (level * level_height(m, ts)) as f64)
 }
 
+/// The inverse of [`cell_px`]: the cell-grid point under a map-image pixel on a level's floor plane.
+/// The cell is (gx.floor(), gy.floor()).
+pub fn grid_at(m: &Tilemap, ts: &Sprite, px: f64, py: f64, level: usize) -> (f64, f64) {
+    let (x0, y0) = cell_px(m, ts, 0.0, 0.0, level);
+    let (x1, _) = cell_px(m, ts, 1.0, 0.0, level);
+    let (_, y1) = cell_px(m, ts, 0.0, 1.0, level);
+    if m.orientation != Orientation::Isometric {
+        let (sx, sy) = (x1 - x0, y1 - y0);
+        return if sx > 0.0 && sy > 0.0 { ((px - x0) / sx, (py - y0) / sy) } else { (0.0, 0.0) };
+    }
+    // One step in gx moves (+fw/2, +fh/2); one in gy moves (-fw/2, +fh/2).
+    let (hw, hh) = (x1 - x0, y1 - y0);
+    if hw <= 0.0 || hh <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let (u, v) = ((px - x0) / hw, (py - y0) / hh); // u = gx - gy, v = gx + gy
+    ((u + v) / 2.0, (v - u) / 2.0)
+}
+
 /// The map's markers of type "light".
 pub fn light_markers(m: &Tilemap) -> Vec<&Value> {
     m.markers.iter().filter(|k| k["type"] == "light").collect()

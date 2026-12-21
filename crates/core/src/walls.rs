@@ -227,15 +227,6 @@ fn paint_slab(cels: &mut [Cel], width: usize, f: &IsoBox, edges: &str, lift: i64
     }
 }
 
-fn level_layers_mut(m: &mut Tilemap, level: usize) -> Result<&mut Vec<MapLayer>> {
-    let n = m.levels.len();
-    match level {
-        0 => Ok(&mut m.layers),
-        l if l <= n => Ok(&mut m.levels[l - 1]),
-        _ => Err(Error::Invalid(format!("No level {level}; map has levels 0..{n}"))),
-    }
-}
-
 fn level_layers(m: &Tilemap, level: usize) -> Result<&[MapLayer]> {
     if level > m.levels.len() {
         return Err(Error::Invalid(format!("No level {level}; map has levels 0..{}", m.levels.len())));
@@ -253,7 +244,7 @@ fn layer_named(layers: &[MapLayer], name: &str) -> Option<usize> {
 /// updated.
 pub fn retile_walls(m: &mut Tilemap, level: usize, ws: &WallSet) -> Result<usize> {
     let (cols, rows) = (m.cols, m.rows);
-    retile_wall_layers(level_layers_mut(m, level)?, cols, rows, ws)
+    retile_wall_layers(m.level_layers_mut(level)?, cols, rows, ws)
 }
 
 /// retile_walls on a set of layers that need not belong to a map (used for cutaway views).
@@ -437,7 +428,7 @@ pub fn retile_slabs(m: &mut Tilemap, ts: &Sprite, level: usize) -> Result<usize>
                 ci = Some(ensure_layer(m, ts, "ceiling", level - 1)?);
             }
             let Some(ci) = ci else { continue };
-            let cell = &mut level_layers_mut(m, level - 1)?[ci].cells[y * cols + x];
+            let cell = &mut m.level_layers_mut(level - 1)?[ci].cells[y * cols + x];
             if !edges.is_empty() {
                 *cell = tile_of(ws, &format!("slab:{edges}"))?;
                 n += 1;

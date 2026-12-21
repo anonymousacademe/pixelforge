@@ -232,10 +232,6 @@ fn is_truthy(v: &Value) -> bool {
     }
 }
 
-fn layers_mut(m: &mut Tilemap, level: usize) -> &mut Vec<MapLayer> {
-    if level == 0 { &mut m.layers } else { &mut m.levels[level - 1] }
-}
-
 /// Palette index (1-based) of the shadow color, appending it if missing (`Sprite.color_index`).
 fn shadow_ink(ts: &mut Sprite) -> Result<u8> {
     if let Some(i) = ts.palette.iter().position(|&c| c == SHADOW_RGBA) {
@@ -290,7 +286,7 @@ pub fn bake_shadows(m: &mut Tilemap, ts: &mut Sprite, level: Option<usize>, keep
         if lv >= m.level_count() {
             return Err(Error::Invalid(format!("No level {lv}; map has levels 0..{}", m.level_count() - 1)));
         }
-        for l in layers_mut(m, lv).iter_mut().filter(|l| l.name == "shadow") {
+        for l in m.level_layers_mut(lv).expect("level exists").iter_mut().filter(|l| l.name == "shadow") {
             l.cells.fill(-1);
         }
     }
@@ -406,7 +402,7 @@ pub fn bake_shadows(m: &mut Tilemap, ts: &mut Sprite, level: Option<usize>, keep
         }
         let at = ensure_layer(m, ts, "shadow", lv)?;
         let cols = m.cols;
-        let cells = &mut layers_mut(m, lv)[at].cells;
+        let cells = &mut m.level_layers_mut(lv).expect("level exists")[at].cells;
         for (&(x, y), sh) in &shapes[lv] {
             cells[y * cols + x] = assign[sh];
         }

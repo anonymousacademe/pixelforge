@@ -531,20 +531,10 @@ pub fn layer_order(ts: &Sprite) -> Vec<String> {
     out
 }
 
-fn layers_mut(m: &mut Tilemap, level: usize) -> Result<&mut Vec<MapLayer>> {
-    if level == 0 {
-        Ok(&mut m.layers)
-    } else {
-        m.levels
-            .get_mut(level - 1)
-            .ok_or_else(|| Error::Invalid(format!("map has no level {level}")))
-    }
-}
-
 /// Index of the named layer on a level, creating it at its place in [`layer_order`] if missing.
 pub fn ensure_layer(m: &mut Tilemap, ts: &Sprite, name: &str, level: usize) -> Result<usize> {
     let (cols, rows) = (m.cols, m.rows);
-    let layers = layers_mut(m, level)?;
+    let layers = m.level_layers_mut(level)?;
     if let Some(i) = layers.iter().position(|l| l.name == name) {
         return Ok(i);
     }
@@ -587,7 +577,7 @@ pub fn retile(
         .copied()
         .collect();
     let (cols, rows) = (m.cols, m.rows);
-    let cells = &mut layers_mut(m, level)?
+    let cells = &mut m.level_layers_mut(level)?
         .get_mut(layer)
         .ok_or_else(|| Error::Invalid(format!("map has no layer {layer}")))?
         .cells;

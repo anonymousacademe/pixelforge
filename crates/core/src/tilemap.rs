@@ -90,6 +90,15 @@ impl Tilemap {
         if level == 0 { &self.layers } else { &self.levels[level - 1] }
     }
 
+    pub fn level_layers_mut(&mut self, level: usize) -> Result<&mut Vec<MapLayer>> {
+        let n = self.levels.len();
+        match level {
+            0 => Ok(&mut self.layers),
+            l if l <= n => Ok(&mut self.levels[l - 1]),
+            _ => Err(Error::Invalid(format!("No level {level}; map has levels 0..{n}"))),
+        }
+    }
+
     pub fn from_json(value: Value) -> Result<Tilemap> {
         let raw: Raw = serde_json::from_value(value)?;
         if raw.format != FORMAT {

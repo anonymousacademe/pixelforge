@@ -1,6 +1,6 @@
 //! The zoomable, pannable pixel canvas.
 
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureId, Vec2, pos2, vec2};
 
 pub const ZOOMS: [f32; 17] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 48.0, 64.0];
 
@@ -32,11 +32,41 @@ impl View {
     }
 }
 
+#[derive(Default)]
 pub struct Overlay {
     /// Pixel grid at high zoom.
     pub grid: bool,
     /// Tile grid (tilesets, orthogonal maps), in image pixels.
     pub tile_grid: Option<[usize; 2]>,
+    /// Outline the pixel under the pointer (sprite drawing).
+    pub pixel_cursor: bool,
+    /// Outlines and markers drawn over the image, in image pixels.
+    pub shapes: Vec<Shape>,
+    pub labels: Vec<Label>,
+    /// A see-through preview of the tile a brush would place.
+    pub ghost: Option<Ghost>,
+}
+
+/// A polygon (closed) or polyline in image pixels.
+pub struct Shape {
+    pub points: Vec<Pos2>,
+    pub closed: bool,
+    pub fill: Color32,
+    pub stroke: Stroke,
+}
+
+pub struct Label {
+    pub at: Pos2,
+    pub text: String,
+    pub color: Color32,
+}
+
+pub struct Ghost {
+    pub tex: TextureId,
+    /// Part of the texture to show (0..1).
+    pub uv: Rect,
+    /// Where, in image pixels.
+    pub rect: Rect,
 }
 
 /// Where the pointer is, in image pixels.
@@ -107,6 +137,28 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &T
         lines(&painter, img, visible, view.zoom, tw, th, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 0, 255, 110)));
     }
     painter.rect_stroke(img, 0.0, Stroke::new(1.0, Color32::from_gray(70)), egui::StrokeKind::Outside);
+    let to_screen = |p: Pos2| img.min + p.to_vec2() * view.zoom;
+    if let Some(g) = &overlay.ghost {
+        let r = Rect::from_min_max(to_screen(g.rect.min), to_screen(g.rect.max));
+        painter.image(g.tex, r, g.uv, Color32::from_white_alpha(150));
+    }
+    for sh in &overlay.shapes {
+        let pts: Vec<Pos2> = sh.points.iter().map(|&p| to_screen(p)).collect();
+        if sh.closed {
+            painter.add(egui::Shape::convex_polygon(pts, sh.fill, sh.stroke));
+        } else {
+            painter.add(egui::Shape::line(pts, sh.stroke));
+        }
+    }
+    for l in &overlay.labels {
+        let at = to_screen(l.at);
+        let font = egui::FontId::proportional(12.0);
+        // Dark backing so labels read over any tile.
+        let galley = painter.layout_no_wrap(l.text.clone(), font, l.color);
+        let r = Rect::from_center_size(at, galley.size()).expand(2.0);
+        painter.rect_filled(r, 3.0, Color32::from_black_alpha(160));
+        painter.galley(r.min + vec2(2.0, 2.0), galley, l.color);
+    }
 
     let point = ui.input(|i| i.pointer.latest_pos()).map(|p| {
         let q = (p - img.min) / view.zoom;
@@ -114,7 +166,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, tex: &TextureHandle, checker: &T
     });
     let over = response.hovered();
     let pixel = point.filter(|&(x, y)| over && x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h).map(|(x, y)| (x as usize, y as usize));
-    if edit && !space && let Some((x, y)) = pixel {
+    if overlay.pixel_cursor && !space && let Some((x, y)) = pixel {
         // Outline the pixel the brush will paint.
         let r = Rect::from_min_size(img.min + vec2(x as f32, y as f32) * view.zoom, Vec2::splat(view.zoom));
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_white_alpha(180)), egui::StrokeKind::Inside);
