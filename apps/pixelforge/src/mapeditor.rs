@@ -458,7 +458,7 @@ impl MapEditor {
 }
 
 /// A clickable tile thumbnail. Returns its response.
-fn thumb(ui: &mut egui::Ui, tex: &TextureHandle, ts: &Sprite, tile: Option<i32>, on: bool, tip: &str) -> egui::Response {
+pub(crate) fn thumb(ui: &mut egui::Ui, tex: &TextureHandle, ts: &Sprite, tile: Option<i32>, on: bool, tip: &str) -> egui::Response {
     let (tw, th) = ts.tile_grid().map_or((16, 16), |g| (g.0, g.1));
     let h = 40.0;
     let w = (h * tw as f32 / th as f32).clamp(24.0, 48.0);

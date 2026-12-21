@@ -8,7 +8,7 @@ use pixelforge_core::workspace::{self, DocKind};
 use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 #[derive(Parser)]
-#[command(name = "pixelforge-cli", about = "List and render pixelforge documents")]
+#[command(name = "pixelforge-cli", about = "List, render and export pixelforge documents")]
 struct Cli {
     /// Workspace folder (default: $PIXELFORGE_DIR or ./art)
     #[arg(long, global = true)]
@@ -30,6 +30,12 @@ enum Command {
         frame: usize,
         #[arg(long, default_value_t = 1)]
         scale: usize,
+    },
+    /// Export the workspace for a game (game.json, maps, tilesets, sprite sheets).
+    Export {
+        /// Output folder (created if missing).
+        #[arg(short, long)]
+        out: PathBuf,
     },
     /// Render a map to a PNG.
     Map {
@@ -72,6 +78,13 @@ fn run(dir: &std::path::Path, command: Command) -> Result<(), Box<dyn std::error
                 return Err(format!("{name} has {} frames", s.frame_count()).into());
             }
             upscale(&composite(&s, frame, None), scale).save_png(&out)?;
+        }
+        Command::Export { out } => {
+            let r = pixelforge_render::export::export_workspace(dir, &out)?;
+            println!("Exported {} maps, {} tilesets, {} sprites to {}", r.maps, r.tilesets, r.sprites, out.display());
+            for w in &r.warnings {
+                println!("warning: {w}");
+            }
         }
         Command::Map { name, out, top_level, hide_roofs, scale } => {
             let m = workspace::load_map(dir, &name)?;

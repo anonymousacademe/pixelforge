@@ -4,6 +4,7 @@
 
 mod canvas;
 pub mod editor;
+mod gameprops;
 pub mod mapeditor;
 
 use std::path::{Path, PathBuf};
@@ -67,6 +68,8 @@ pub struct App {
     pending: Option<Pending>,
     quitting: bool,
     title: String,
+    /// Where "Export game" writes (asked the first time).
+    pub export_dir: Option<PathBuf>,
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
@@ -93,6 +96,7 @@ impl App {
             pending: None,
             quitting: false,
             title: String::new(),
+            export_dir: None,
         };
         if let Some(d) = dir {
             app.set_dir(d);
@@ -193,6 +197,22 @@ impl App {
         }
     }
 
+    /// Export the workspace's saved files for the game.
+    pub fn export_game(&mut self) {
+        let (Some(dir), Some(out)) = (self.dir.clone(), self.export_dir.clone()) else { return };
+        let unsaved = if self.unsaved() { " (unsaved edits not included: save first)" } else { "" };
+        self.status = match pixelforge_render::export::export_workspace(&dir, &out) {
+            Ok(r) => {
+                let head = format!("Exported {} maps, {} sprites to {}{unsaved}", r.maps, r.sprites, out.display());
+                match r.warnings.first() {
+                    None => head,
+                    Some(w) => format!("{head}. {} warning(s); first: {w}", r.warnings.len()),
+                }
+            }
+            Err(e) => format!("Export failed: {e}"),
+        };
+    }
+
     /// Pick up changes made by Claude, the Python tools or another editor.
     fn check_files(&mut self, now: f64) {
         if now - self.last_check < 0.5 {
@@ -258,6 +278,24 @@ impl App {
         });
         if let Some(d) = &self.dir {
             ui.label(RichText::new(d.display().to_string()).small().weak());
+            ui.horizontal(|ui| {
+                let tip = match &self.export_dir {
+                    Some(e) => format!("Write game.json, maps, tilesets and sprite sheets to {}", e.display()),
+                    None => "Write game.json, maps, tilesets and sprite sheets for the game (asks for a folder)".into(),
+                };
+                if ui.button("Export game").on_hover_text(tip).clicked() {
+                    if self.export_dir.is_none() {
+                        self.export_dir = rfd::FileDialog::new().set_title("Export the game to").pick_folder();
+                    }
+                    self.export_game();
+                }
+                if self.export_dir.is_some()
+                    && ui.small_button("Change folder").clicked()
+                    && let Some(e) = rfd::FileDialog::new().set_title("Export the game to").pick_folder()
+                {
+                    self.export_dir = Some(e);
+                }
+            });
         }
         ui.separator();
         let mut pick = None;
@@ -293,6 +331,7 @@ impl App {
         };
         let mut changed = false;
         let grid = &mut self.grid;
+        let doc_tex = o.texture.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             match &mut o.doc {
                 Doc::Sprite { s, frame, playing, shown, ed, .. } => {
@@ -317,6 +356,10 @@ impl App {
                     });
                     ui.separator();
                     changed |= sprite_tools(ui, s, frame, playing, shown, ed);
+                    if s.tile_size.is_some() {
+                        ui.separator();
+                        changed |= gameprops::tileset_props(ui, s, ed, doc_tex.as_ref());
+                    }
                 }
                 Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting, ed } => {
                     ui.heading(&m.name);

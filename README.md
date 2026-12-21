@@ -22,7 +22,15 @@ app keeps yours and tells you (Save keeps them, Revert loads the file).
 cargo run --release -p pixelforge -- path/to/art     # or set PIXELFORGE_DIR, or run next to ./art
 cargo run --release -p pixelforge-cli -- --dir path/to/art list
 cargo run --release -p pixelforge-cli -- --dir path/to/art map base -o base.png --top-level 0 --scale 2
+cargo run --release -p pixelforge-cli -- --dir path/to/art export -o game/assets   # for the game
 ```
+
+**Game export.** "Export game" in the app (or `pixelforge-cli export`) writes `game.json`,
+one self-contained JSON per map (layer roles, collision, wall edges, markers), tileset PNGs and
+sprite sheets with animations. Mark what blocks movement in a tileset's Game properties.
+Markers follow RPG conventions (`spawn` named `start`, `door` with `to_map`/`to`, `npc`,
+`chest`, `sign`, `encounter` boxes) and the export warns about broken links. Format:
+[docs/game-format.md](docs/game-format.md).
 
 Keys (close to Aseprite's):
 
@@ -40,12 +48,13 @@ Keys (close to Aseprite's):
 | Crate | What |
 |---|---|
 | `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export. No UI. |
-| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA. |
+| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA, and the game export. |
 | `apps/pixelforge` | The desktop app (egui). |
-| `apps/pixelforge-cli` | Command line: list, render. Will host batch export and the MCP server. |
+| `apps/pixelforge-cli` | Command line: list, render, export. Will host the MCP server. |
 
 Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, the
-MCP server, and the map editor's stairs brush and templates. Next: a game-ready export for LÖVE.
+MCP server, the map editor's stairs brush and templates, and stairs links in the game export.
+Next: the LÖVE runtime and RPG demo that load the export.
 
 ## Tests
 
@@ -59,6 +68,7 @@ cargo test
   `uv run --project ../pixel_art_generator python reference/make_golden.py` after adding cases.
 - `crates/*/tests/{autotile,walls,lighting,lint_export}.rs`: each ported module against
   Python outputs in `tests/golden_<area>/`, made by `reference/golden_<area>.py` (same command).
+- `crates/render/tests/export.rs`: the game export on a copy of the fixtures with RPG markers.
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
 - `apps/pixelforge/tests/edit.rs` and `mapedit.rs`: draw on a sprite and edit maps with the

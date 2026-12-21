@@ -2,6 +2,7 @@
 
 pub mod image;
 pub mod draw;
+pub mod export;
 pub mod lighting;
 pub mod map;
 pub mod markers;

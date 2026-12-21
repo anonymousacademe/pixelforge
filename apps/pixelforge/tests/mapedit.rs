@@ -8,9 +8,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use pixelforge_core::Tilemap;
 
-fn copy_fixtures() -> PathBuf {
+fn copy_fixtures(tag: &str) -> PathBuf {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/art");
-    let dst = std::env::temp_dir().join(format!("pixelforge-mapedit-{}", std::process::id()));
+    let dst = std::env::temp_dir().join(format!("pixelforge-mapedit-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
     std::fs::create_dir_all(dst.join("maps")).unwrap();
     for sub in ["", "maps"] {
@@ -74,7 +74,7 @@ fn harness(dir: &Path) -> Harness<'static, pixelforge::App> {
 
 #[test]
 fn paint_erase_markers_undo_save() {
-    let dir = copy_fixtures();
+    let dir = copy_fixtures("paint");
     let mut h = harness(&dir);
     h.get_by_label("fantasy_meadow  ·  fantasy_terrain").click();
     h.run_steps(3);
@@ -136,7 +136,7 @@ fn paint_erase_markers_undo_save() {
 
 #[test]
 fn iso_rooms_and_erasing() {
-    let dir = copy_fixtures();
+    let dir = copy_fixtures("iso");
     let mut h = harness(&dir);
     h.get_by_label("base  ·  iso_base").click();
     h.run_steps(3);
@@ -166,5 +166,33 @@ fn iso_rooms_and_erasing() {
     let n1 = tops(map(h.state()));
     assert_ne!(n0, n1, "something was erased");
     assert_eq!(n0.iter().zip(&n1).filter(|(a, b)| a != b).count(), 1, "only one layer changed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mark_solid_terrain_and_export() {
+    let dir = copy_fixtures("export");
+    let mut h = harness(&dir);
+    h.get_by_label("fantasy_terrain  ·  tileset").click();
+    h.run_steps(3);
+    h.get_by_label("Game properties").click();
+    h.run_steps(2);
+    h.get_by_label("water blocks movement").click();
+    h.run_steps(2);
+    shot(&mut h, "tileset_game_props");
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    let ts = pixelforge_core::Sprite::load(&dir.join("fantasy_terrain.json")).unwrap();
+    assert_eq!(ts.extra["terrain_props"]["water"]["solid"], true);
+
+    let out = dir.join("game");
+    h.state_mut().export_dir = Some(out.clone());
+    h.get_by_label("Export game").click();
+    h.run_steps(2);
+    let status = h.state().status.clone();
+    assert!(status.starts_with("Exported 3 maps"), "{status}");
+    assert!(!status.contains("fantasy_terrain: nothing blocks"), "{status}");
+    let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("maps/fantasy_meadow.json")).unwrap()).unwrap();
+    assert!(map["levels"][0]["solid"].as_array().unwrap().iter().any(|v| v == 1), "water cells are solid");
     let _ = std::fs::remove_dir_all(&dir);
 }
