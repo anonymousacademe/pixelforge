@@ -9,6 +9,7 @@ pub mod mapedit;
 pub mod markers;
 pub mod ops;
 pub mod palette;
+pub mod pixelize;
 pub mod pyfmt;
 pub mod sprite;
 pub mod template;
