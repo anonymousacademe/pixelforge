@@ -1,0 +1,69 @@
+{
+ "name": "gradient_remove",
+ "width": 28,
+ "height": 22,
+ "palette": [
+  "#1a1c2c",
+  "#5b5aa0",
+  "#7354a0",
+  "#5565a0",
+  "#5273a0",
+  "#8a5aa0",
+  "#4e85a0",
+  "#8a6ba0",
+  "#6287a0",
+  "#9a6da0",
+  "#5b93a0",
+  "#8288a0",
+  "#9785a0",
+  "#8993a0",
+  "#ffffff"
+ ],
+ "layers": [
+  {
+   "name": "base",
+   "visible": true
+  }
+ ],
+ "durations": [
+  100
+ ],
+ "cels": [
+  [
+   "............................",
+   ".22222222233333333666666666.",
+   ".22222222233333336666666666.",
+   ".4422222222333333666666666a.",
+   ".444422222233333366666666aa.",
+   ".44444422221111116666666aaa.",
+   ".44444442211ffff1188888aaaa.",
+   ".4444444411ffffff118888aaaa.",
+   ".554444441ffffffff18888aaaa.",
+   ".555555511ffffffff11888aaaa.",
+   ".55555551ffffffffff188aaaaa.",
+   ".55555551ffffffffff188aaaaa.",
+   ".55555551ffffffffff188aaaaa.",
+   ".777555511ffffffff11cdddddd.",
+   ".777777991ffffffff1ccdddddd.",
+   ".77777799111ffff111ccdddddd.",
+   ".7777799999111111ccccdddddd.",
+   ".7777799999999cccccccdddddd.",
+   ".7777bbb999999ccccceeeddddd.",
+   ".777bbbbbb9999cccceeeeedddd.",
+   ".77bbbbbbbbb99cceeeeeeeeedd.",
+   "............................"
+  ]
+ ],
+ "tags": [],
+ "notes": "",
+ "reference": false,
+ "annotations": [],
+ "slices": [],
+ "tile_size": null,
+ "terrains": [],
+ "iso_floor": null,
+ "tile_kinds": {},
+ "wall_sets": [],
+ "tile_props": {},
+ "format": "pixelforge/1"
+}

@@ -1,0 +1,315 @@
+[
+ {
+  "name": "sketch_w32",
+  "input": "inputs/sketch_img.png",
+  "options": {
+   "width": 32
+  },
+  "notes": [
+   "removed white background #fefeff",
+   "thinned 38 doubled line pixels",
+   "sketch mode, 30x29 content"
+  ],
+  "expected": "expected/sketch_w32.json"
+ },
+ {
+  "name": "sketch_bw",
+  "input": "inputs/sketch_img.png",
+  "options": {
+   "width": 32,
+   "palette": [
+    "#000000",
+    "#ffffff"
+   ]
+  },
+  "notes": [
+   "removed white background #fefeff",
+   "thinned 38 doubled line pixels",
+   "sketch mode, 30x29 content",
+   "snapped to 2 palette colors"
+  ],
+  "expected": "expected/sketch_bw.json"
+ },
+ {
+  "name": "sketch_h42",
+  "input": "inputs/sketch_img.png",
+  "options": {
+   "height": 42
+  },
+  "notes": [
+   "removed white background #fefeff",
+   "thinned 36 doubled line pixels",
+   "sketch mode, 41x40 content",
+   "removed 1 orphan pixels"
+  ],
+  "expected": "expected/sketch_h42.json"
+ },
+ {
+  "name": "sketch_16x16",
+  "input": "inputs/sketch_img.png",
+  "options": {
+   "width": 16,
+   "height": 16,
+   "outline": "#101010"
+  },
+  "notes": [
+   "removed white background #fefeff",
+   "thinned 17 doubled line pixels",
+   "sketch mode, 14x14 content",
+   "outlined silhouette with #101010"
+  ],
+  "expected": "expected/sketch_16x16.json"
+ },
+ {
+  "name": "sketch_keep",
+  "input": "inputs/sketch_img.png",
+  "options": {
+   "width": 20,
+   "background": "keep"
+  },
+  "notes": [
+   "thinned 4 doubled line pixels",
+   "sketch mode, 18x15 content"
+  ],
+  "expected": "expected/sketch_keep.json"
+ },
+ {
+  "name": "coloured_24",
+  "input": "inputs/coloured.png",
+  "options": {
+   "width": 24,
+   "max_colors": 8
+  },
+  "notes": [
+   "removed white background #ffffff",
+   "thinned 22 doubled line pixels",
+   "sketch mode, 22x16 content",
+   "removed 2 orphan pixels"
+  ],
+  "expected": "expected/coloured_24.json"
+ },
+ {
+  "name": "coloured_48_endesga",
+  "input": "inputs/coloured.png",
+  "options": {
+   "width": 48,
+   "palette": [
+    "#be4a2f",
+    "#d77643",
+    "#ead4aa",
+    "#e4a672",
+    "#b86f50",
+    "#733e39",
+    "#3e2731",
+    "#a22633",
+    "#e43b44",
+    "#f77622",
+    "#feae34",
+    "#fee761",
+    "#63c74d",
+    "#3e8948",
+    "#265c42",
+    "#193c3e",
+    "#124e89",
+    "#0099db",
+    "#2ce8f5",
+    "#ffffff",
+    "#c0cbdc",
+    "#8b9bb4",
+    "#5a6988",
+    "#3a4466",
+    "#262b44",
+    "#181425",
+    "#ff0044",
+    "#68386c",
+    "#b55088",
+    "#f6757a",
+    "#e8b796",
+    "#c28569"
+   ],
+   "outline": "#181425"
+  },
+  "notes": [
+   "removed white background #ffffff",
+   "thinned 67 doubled line pixels",
+   "sketch mode, 46x34 content",
+   "removed 4 orphan pixels",
+   "snapped to 32 palette colors",
+   "outlined silhouette with #181425"
+  ],
+  "expected": "expected/coloured_48_endesga.json"
+ },
+ {
+  "name": "coloured_64x48",
+  "input": "inputs/coloured.png",
+  "options": {
+   "width": 64,
+   "height": 48,
+   "max_colors": 6
+  },
+  "notes": [
+   "removed white background #ffffff",
+   "thinned 105 doubled line pixels",
+   "sketch mode, 62x45 content",
+   "removed 6 orphan pixels"
+  ],
+  "expected": "expected/coloured_64x48.json"
+ },
+ {
+  "name": "grainy_32",
+  "input": "inputs/grainy.png",
+  "options": {
+   "width": 32
+  },
+  "notes": [
+   "removed white background #fbfaf9",
+   "thinned 44 doubled line pixels",
+   "sketch mode, 30x25 content",
+   "removed 12 orphan pixels"
+  ],
+  "expected": "expected/grainy_32.json"
+ },
+ {
+  "name": "grainy_40_pal",
+  "input": "inputs/grainy.png",
+  "options": {
+   "width": 40,
+   "palette": [
+    "#be4a2f",
+    "#d77643",
+    "#ead4aa",
+    "#e4a672",
+    "#b86f50",
+    "#733e39",
+    "#3e2731",
+    "#a22633",
+    "#e43b44",
+    "#f77622",
+    "#feae34",
+    "#fee761",
+    "#63c74d",
+    "#3e8948",
+    "#265c42",
+    "#193c3e",
+    "#124e89",
+    "#0099db",
+    "#2ce8f5",
+    "#ffffff",
+    "#c0cbdc",
+    "#8b9bb4",
+    "#5a6988",
+    "#3a4466",
+    "#262b44",
+    "#181425",
+    "#ff0044",
+    "#68386c",
+    "#b55088",
+    "#f6757a",
+    "#e8b796",
+    "#c28569"
+   ]
+  },
+  "notes": [
+   "removed white background #fbfaf9",
+   "thinned 50 doubled line pixels",
+   "sketch mode, 38x32 content",
+   "removed 120 orphan pixels",
+   "snapped to 32 palette colors"
+  ],
+  "expected": "expected/grainy_40_pal.json"
+ },
+ {
+  "name": "grainy_few",
+  "input": "inputs/grainy.png",
+  "options": {
+   "width": 36,
+   "max_colors": 4
+  },
+  "notes": [
+   "removed white background #fbfaf9",
+   "thinned 49 doubled line pixels",
+   "sketch mode, 34x28 content",
+   "removed 1 orphan pixels"
+  ],
+  "expected": "expected/grainy_few.json"
+ },
+ {
+  "name": "big_48",
+  "input": "inputs/big.png",
+  "options": {
+   "width": 48
+  },
+  "notes": [
+   "removed white background #fffeff",
+   "thinned 94 doubled line pixels",
+   "sketch mode, 46x31 content",
+   "removed 2 orphan pixels"
+  ],
+  "expected": "expected/big_48.json"
+ },
+ {
+  "name": "big_96x64",
+  "input": "inputs/big.png",
+  "options": {
+   "width": 96,
+   "height": 64,
+   "max_colors": 5,
+   "outline": "#000000"
+  },
+  "notes": [
+   "removed white background #fffeff",
+   "thinned 196 doubled line pixels",
+   "sketch mode, 93x62 content",
+   "removed 7 orphan pixels",
+   "outlined silhouette with #000000"
+  ],
+  "expected": "expected/big_96x64.json"
+ },
+ {
+  "name": "transparent_24",
+  "input": "inputs/transparent.png",
+  "options": {
+   "width": 24
+  },
+  "notes": [
+   "thinned 46 doubled line pixels",
+   "sketch mode, 22x18 content",
+   "removed 4 orphan pixels"
+  ],
+  "expected": "expected/transparent_24.json"
+ },
+ {
+  "name": "transparent_40_pal",
+  "input": "inputs/transparent.png",
+  "options": {
+   "width": 40,
+   "palette": [
+    "#101010",
+    "#f0c050",
+    "#ffffff",
+    "#808080"
+   ]
+  },
+  "notes": [
+   "thinned 130 doubled line pixels",
+   "sketch mode, 38x32 content",
+   "removed 16 orphan pixels",
+   "snapped to 4 palette colors"
+  ],
+  "expected": "expected/transparent_40_pal.json"
+ },
+ {
+  "name": "gradient_remove",
+  "input": "inputs/gradient_bg.png",
+  "options": {
+   "width": 28,
+   "background": "remove"
+  },
+  "notes": [
+   "no uniform background found to remove",
+   "thinned 7 doubled line pixels",
+   "sketch mode, 26x20 content"
+  ],
+  "expected": "expected/gradient_remove.json"
+ }
+]

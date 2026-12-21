@@ -1,5 +1,6 @@
 //! Turning documents into pixels: sprite frames and whole tilemaps.
 
+pub mod decode;
 pub mod image;
 pub mod draw;
 pub mod export;

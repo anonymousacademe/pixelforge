@@ -16,6 +16,11 @@ names and properties; layers are picked for you, or paint on one by hand. Edits 
 or the Python tools appear live; if you have unsaved edits when a file changes on disk, the
 app keeps yours and tells you (Save keeps them, Revert loads the file).
 
+Turn images into pixel art: **Import image…** (or drop a PNG, JPEG or WebP on the window)
+pixelizes it with a live preview, locked to the project palette or ramps if you like, and can cut
+a sheet into animation frames or tiles. The settings stay in the sprite, so **Re-run pixelize**
+redoes it after the source image changes. The same pipeline runs in batch from the command line.
+
 ## Run
 
 ```sh
@@ -23,6 +28,9 @@ cargo run --release -p pixelforge -- path/to/art     # or set PIXELFORGE_DIR, or
 cargo run --release -p pixelforge-cli -- --dir path/to/art list
 cargo run --release -p pixelforge-cli -- --dir path/to/art map base -o base.png --top-level 0 --scale 2
 cargo run --release -p pixelforge-cli -- --dir path/to/art export -o game/assets   # for the game
+cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize hero.png --preset char16x24 --palette project
+cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize sheet.png -o walk.json --slice auto --size 16x24
+cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize grass.png --preset tile16 --ramp project
 ```
 
 **Game export.** "Export game" in the app (or `pixelforge-cli export`) writes `game.json`,
@@ -31,6 +39,11 @@ sprite sheets with animations. Mark what blocks movement in a tileset's Game pro
 Markers follow RPG conventions (`spawn` named `start`, `door` with `to_map`/`to`, `npc`,
 `chest`, `sign`, `encounter` boxes) and the export warns about broken links. Format:
 [docs/game-format.md](docs/game-format.md).
+
+`pixelize --help` lists the options: presets (`tile16`, `char16x24`, `char32`, ...), source kind
+(illustration, pixel-styled, sketch, texture, true pixels), size, pixel grid, palette
+(own colours, the project palette, a built-in one, another sprite's), ramps, background,
+outline, cleanup, dither, crop and sheet slicing (`grid:4x2`, `auto`).
 
 Keys (close to Aseprite's):
 
@@ -59,15 +72,15 @@ game/test/run.sh [shots-dir]   # scripted playthrough with screenshots; needs lo
 
 | Crate | What |
 |---|---|
-| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export. No UI. |
-| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA, and the game export. |
+| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export, and image-to-pixel-art (`pixelize`). No UI. |
+| `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA; PNG/JPEG/WebP decoding; the game export. |
 | `apps/pixelforge` | The desktop app (egui). |
-| `apps/pixelforge-cli` | Command line: list, render, export. Will host the MCP server. |
+| `apps/pixelforge-cli` | Command line: list, render, export, pixelize. Will host the MCP server. |
 | `game` | The LÖVE RPG demo (Lua) and its art. |
 
-Not ported yet: image-to-pixel-art conversion (pixelize), the character/figure renderer, the
-MCP server, the map editor's stairs brush and templates, and stairs links in the game export.
-Next: real character art (walk cycles), stairs in the export, live reload into the game.
+Not ported yet: the character/figure renderer, the MCP server, the map editor's stairs brush
+and templates, and stairs links in the game export. Next: stairs in the export and live reload
+into the game.
 
 ## Tests
 
@@ -82,6 +95,14 @@ cargo test
 - `crates/*/tests/{autotile,walls,lighting,lint_export}.rs`: each ported module against
   Python outputs in `tests/golden_<area>/`, made by `reference/golden_<area>.py` (same command).
 - `crates/render/tests/export.rs`: the game export on a copy of the fixtures with RPG markers.
+- `crates/core/tests/pixelize_sketch.rs`: sketch mode against the Python `pixelize` on 16
+  cases, exactly (`reference/golden_pixelize.py`).
+- `crates/core/tests/pixelize.rs`: the rest of the pipeline on images made from the demo art by
+  `reference/make_pixelize_fixtures.py` (`tests/fixtures/pixelize/`): pixel-grid recovery from
+  fake pixel art, gradient backdrops, tiles, ramps, palette lock, sheets.
+- `apps/pixelforge-cli/tests/pixelize.rs`: the `pixelize` command end to end.
+- `apps/pixelforge/tests/pixelize.rs`: the import dialog off-screen: import, re-run, project
+  palette, sheets, grid.
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
 - `apps/pixelforge/tests/edit.rs` and `mapedit.rs`: draw on a sprite and edit maps with the

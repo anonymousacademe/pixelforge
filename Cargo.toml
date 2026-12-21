@@ -14,4 +14,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 png = "0.18"
+# Decoding sources for pixelize (generators return PNG, JPEG and WebP).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 indexmap = { version = "2", features = ["serde"] }

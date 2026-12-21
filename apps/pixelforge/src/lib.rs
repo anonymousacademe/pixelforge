@@ -5,6 +5,7 @@
 mod canvas;
 pub mod editor;
 mod gameprops;
+pub mod importer;
 pub mod mapeditor;
 
 use std::path::{Path, PathBuf};
@@ -14,8 +15,10 @@ use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, RichText, TextureH
 use editor::{Editor, Tool};
 use mapeditor::{MapEditor, MapTool};
 use pixelforge_core::color::{grid_char, to_hex};
+use importer::{Import, Outcome};
+use pixelforge_core::pixelize::{Ramp, Recipe, presets};
 use pixelforge_core::workspace::{self, DocEntry, DocKind};
-use pixelforge_core::{Orientation, Sprite, Tilemap};
+use pixelforge_core::{Orientation, Rgba, Sprite, Tilemap};
 use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 pub enum Doc {
@@ -70,6 +73,32 @@ pub struct App {
     title: String,
     /// Where "Export game" writes (asked the first time).
     pub export_dir: Option<PathBuf>,
+    /// The import / re-run pixelize dialog, while open.
+    pub import: Option<Box<Import>>,
+    pub project: Project,
+    /// New ramp name in the inspector.
+    ramp_name: String,
+}
+
+/// The project palette and ramps (`.pixelforge/project.json`), reloaded when the file changes.
+#[derive(Default)]
+pub struct Project {
+    pub palette: Option<Vec<Rgba>>,
+    pub ramps: Vec<Ramp>,
+    /// Only project colours can be added to sprites (in the editor's color picker).
+    pub lock: bool,
+    modified: Option<SystemTime>,
+}
+
+impl Project {
+    fn load(dir: &Path) -> Project {
+        Project {
+            palette: presets::project_palette(dir).ok().flatten(),
+            ramps: presets::project_ramps(dir).unwrap_or_default(),
+            lock: false,
+            modified: modified(&pixelforge_core::palette::project_path(dir)),
+        }
+    }
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
@@ -97,6 +126,9 @@ impl App {
             quitting: false,
             title: String::new(),
             export_dir: None,
+            import: None,
+            project: Project::default(),
+            ramp_name: String::new(),
         };
         if let Some(d) = dir {
             app.set_dir(d);
@@ -136,8 +168,69 @@ impl App {
         let dir = dir.canonicalize().unwrap_or(dir);
         self.docs = workspace::scan(&dir);
         self.status = format!("{} documents in {}", self.docs.len(), dir.display());
+        self.project = Project::load(&dir);
         self.dir = Some(dir);
         self.open = None;
+        self.import = None;
+    }
+
+    /// Open the pixelize dialog on an image file (PNG, JPEG or WebP).
+    pub fn start_import(&mut self, path: &Path) {
+        let Some(dir) = self.dir.clone() else {
+            self.status = "Open a folder first: the sprite is made there".into();
+            return;
+        };
+        match Import::open(path, &dir) {
+            Ok(i) => self.import = Some(Box::new(i)),
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// Open the pixelize dialog with the open sprite's stored settings.
+    pub fn rerun_import(&mut self) {
+        let (Some(dir), Some(Open { doc: Doc::Sprite { s, .. }, .. })) = (self.dir.clone(), &self.open) else { return };
+        match Import::rerun(s, &dir) {
+            Ok(i) => self.import = Some(Box::new(i)),
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn import_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(dir), Some(imp)) = (self.dir.clone(), &mut self.import) else { return };
+        let Some(outcome) = importer::show(ctx, imp, &dir, &self.docs, &self.checker) else { return };
+        let name = imp.name.clone();
+        self.import = None;
+        match outcome {
+            Outcome::Cancel => {}
+            Outcome::Create(sprite) => {
+                let path = workspace::sprite_path(&dir, &name);
+                match sprite.save(&path) {
+                    Ok(()) => {
+                        self.docs = workspace::scan(&dir);
+                        if let Some(e) = self.docs.iter().find(|d| d.kind == DocKind::Sprite && d.name == name).cloned() {
+                            self.request(Pending::Open(e));
+                        }
+                        self.status = format!("Made {} ({} × {}, {} colors)", path.display(), sprite.width, sprite.height, sprite.palette.len());
+                    }
+                    Err(e) => self.status = format!("Couldn't save {}: {e}", path.display()),
+                }
+            }
+            Outcome::Replace(sprite) => {
+                if let Some(o) = &mut self.open
+                    && let Doc::Sprite { s, frame, shown, ed, .. } = &mut o.doc
+                {
+                    ed.checkpoint(s);
+                    let keep = s.name.clone();
+                    *s = *sprite;
+                    s.name = keep;
+                    *frame = (*frame).min(s.frame_count() - 1);
+                    *shown = s.layers.iter().map(|l| l.visible).collect();
+                    ed.clamp(s);
+                    o.dirty = true;
+                    self.status = "Re-pixelized (Undo puts the old version back; Save keeps it)".into();
+                }
+            }
+        }
     }
 
     pub fn open_doc(&mut self, entry: DocEntry, keep_view: bool) {
@@ -224,6 +317,11 @@ impl App {
         if docs.iter().map(|d| (&d.name, d.kind)).ne(self.docs.iter().map(|d| (&d.name, d.kind))) {
             self.docs = docs;
         }
+        if modified(&pixelforge_core::palette::project_path(&dir)) != self.project.modified {
+            let lock = self.project.lock;
+            self.project = Project::load(&dir);
+            self.project.lock = lock && self.project.palette.is_some();
+        }
         let Some(o) = &mut self.open else { return };
         if !o.watched.iter().any(|(p, t)| modified(p) != *t) {
             return;
@@ -260,6 +358,11 @@ impl App {
     }
 
     fn refresh(o: &mut Open, tex: &TextureHandle) {
+        if let Doc::Sprite { s, frame, shown, .. } = &mut o.doc {
+            // Undo can bring back a sprite with other layers or frames.
+            shown.resize(s.layers.len(), true);
+            *frame = (*frame).min(s.frame_count() - 1);
+        }
         let img = Self::render(o);
         let mut tex = tex.clone();
         tex.set(ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.data), TextureOptions::NEAREST);
@@ -276,6 +379,12 @@ impl App {
                 self.request(Pending::Folder(d));
             }
         });
+        if self.dir.is_some()
+            && ui.button("Import image…").on_hover_text("Pixelize a PNG, JPEG or WebP into a new sprite (or drop the file on the window)").clicked()
+            && let Some(p) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file()
+        {
+            self.start_import(&p);
+        }
         if let Some(d) = &self.dir {
             ui.label(RichText::new(d.display().to_string()).small().weak());
             ui.horizontal(|ui| {
@@ -330,8 +439,12 @@ impl App {
             return;
         };
         let mut changed = false;
+        let mut rerun = false;
+        let mut project_action = None;
         let grid = &mut self.grid;
         let doc_tex = o.texture.clone();
+        let project = &mut self.project;
+        let ramp_name = &mut self.ramp_name;
         egui::ScrollArea::vertical().show(ui, |ui| {
             match &mut o.doc {
                 Doc::Sprite { s, frame, playing, shown, ed, .. } => {
@@ -354,12 +467,22 @@ impl App {
                             action = Some(Pending::Revert);
                         }
                     });
+                    if let Some(r) = Recipe::of(s) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(format!("Pixelized from {}", r.source)).small().weak());
+                            if ui.small_button("Re-run pixelize…").on_hover_text("Same settings; change them, then Apply (undoable)").clicked() {
+                                rerun = true;
+                            }
+                        });
+                    }
                     ui.separator();
-                    changed |= sprite_tools(ui, s, frame, playing, shown, ed);
+                    changed |= sprite_tools(ui, s, frame, playing, shown, ed, project);
                     if s.tile_size.is_some() {
                         ui.separator();
                         changed |= gameprops::tileset_props(ui, s, ed, doc_tex.as_ref());
                     }
+                    ui.separator();
+                    project_action = project_tools(ui, s, ed, project, ramp_name, &mut changed);
                 }
                 Doc::Map { m, ts, top_level, hide_roofs, cutaway, shadows, lighting, ed } => {
                     ui.heading(&m.name);
@@ -401,6 +524,29 @@ impl App {
         o.dirty |= changed;
         if save {
             self.save();
+        }
+        if rerun {
+            self.rerun_import();
+        }
+        if let Some(a) = project_action
+            && let Some(dir) = self.dir.clone()
+        {
+            let done = match &a {
+                ProjectAction::SetPalette(c) => presets::set_project_palette(&dir, c),
+                ProjectAction::AddRamp(r) => presets::set_project_ramp(&dir, r),
+            };
+            match done {
+                Ok(()) => {
+                    let lock = self.project.lock;
+                    self.project = Project::load(&dir);
+                    self.project.lock = lock && self.project.palette.is_some();
+                    self.status = match a {
+                        ProjectAction::SetPalette(c) => format!("Project palette set ({} colors)", c.len()),
+                        ProjectAction::AddRamp(r) => format!("Ramp \"{}\" saved to the project", r.name),
+                    };
+                }
+                Err(e) => self.status = format!("Couldn't update the project: {e}"),
+            }
         }
         if let Some(p) = action {
             self.request(p);
@@ -642,7 +788,8 @@ impl App {
 }
 
 /// The sprite inspector: tools, colors, layers, frames. Returns whether the image changed.
-fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &mut bool, shown: &mut Vec<bool>, ed: &mut Editor) -> bool {
+fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &mut bool, shown: &mut Vec<bool>, ed: &mut Editor, project: &Project) -> bool {
+    let locked = project.palette.as_deref().filter(|_| project.lock);
     let mut changed = false;
     ui.label(RichText::new("Tools").strong());
     ui.horizontal_wrapped(|ui| {
@@ -693,7 +840,13 @@ fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &
             resp.on_hover_text(format!("{}  {what}", if i == 0 { '.' } else { grid_char(i) }));
         }
     });
-    ui.horizontal(|ui| {
+    if let Some(pal) = locked {
+        ui.label(RichText::new("Palette locked to the project: add colors from it below.").small().weak());
+        if ed.primary > 0 && !pal.contains(&s.color(ed.primary)) {
+            ui.label(RichText::new("The 1st color isn't in the project palette (Snap fixes all).").small().color(Color32::from_rgb(230, 160, 60)));
+        }
+    }
+    ui.add_enabled_ui(locked.is_none(), |ui| ui.horizontal(|ui| {
         if ed.primary > 0 {
             let mut c = color32(s.color(ed.primary));
             ui.label("Edit 1st:");
@@ -706,7 +859,7 @@ fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &
             let c = if ed.primary > 0 { s.color(ed.primary) } else { [255, 255, 255, 255] };
             ed.add_color(s, c);
         }
-    });
+    }));
     ui.separator();
 
     ui.label(RichText::new("Layers").strong());
@@ -772,6 +925,89 @@ fn sprite_tools(ui: &mut egui::Ui, s: &mut Sprite, frame: &mut usize, playing: &
     changed
 }
 
+enum ProjectAction {
+    SetPalette(Vec<Rgba>),
+    AddRamp(Ramp),
+}
+
+/// The project palette and ramps: pick project colors into the sprite, snap the sprite to them,
+/// set the palette from this sprite, make ramps.
+fn project_tools(ui: &mut egui::Ui, s: &mut Sprite, ed: &mut Editor, project: &mut Project, ramp_name: &mut String, changed: &mut bool) -> Option<ProjectAction> {
+    let mut action = None;
+    ui.label(RichText::new("Project palette").strong());
+    match &project.palette {
+        Some(pal) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                for &c in pal {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, color32(c));
+                    if resp.on_hover_text(format!("{}: click to draw with it", to_hex(c))).clicked() {
+                        match s.palette.iter().position(|&p| p == c) {
+                            Some(i) => ed.primary = i as u8 + 1,
+                            None => {
+                                ed.add_color(s, c);
+                            }
+                        }
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut project.lock, "Lock").on_hover_text("Only project colors can be added to sprites");
+                let off = s.palette.iter().filter(|c| !pal.contains(c)).count();
+                if ui.add_enabled(off > 0, egui::Button::new(format!("Snap {off} colors")).small()).on_hover_text("Replace each sprite color that isn't in the project palette with the nearest one").clicked() {
+                    ed.checkpoint(s);
+                    let labs: Vec<_> = pal.iter().map(|&c| pixelforge_core::pixelize::oklab::from_rgb([c[0], c[1], c[2]])).collect();
+                    for c in s.palette.iter_mut().filter(|c| !pal.contains(c)) {
+                        let i = pixelforge_core::pixelize::oklab::nearest(pixelforge_core::pixelize::oklab::from_rgb([c[0], c[1], c[2]]), &labs);
+                        *c = [pal[i][0], pal[i][1], pal[i][2], c[3]];
+                    }
+                    *changed = true;
+                }
+                if ui.small_button("Set from this sprite").clicked() {
+                    action = Some(ProjectAction::SetPalette(s.palette.clone()));
+                }
+            });
+        }
+        None => {
+            ui.label(RichText::new("None yet. Imports and the color picker can be locked to one.").small().weak());
+            if ui.add_enabled(!s.palette.is_empty(), egui::Button::new("Use this sprite's palette").small()).clicked() {
+                action = Some(ProjectAction::SetPalette(s.palette.clone()));
+            }
+        }
+    }
+    ui.label(RichText::new("Ramps").strong()).on_hover_text("Named dark-to-light runs; pixelized textures can be mapped onto them");
+    for r in &project.ramps {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(1.0, 1.0);
+            for &c in &r.colors {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 1.0, color32(c));
+            }
+            ui.add_space(6.0);
+            ui.label(&r.name);
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(ramp_name).hint_text("ramp name").desired_width(90.0));
+        let ok = !ramp_name.trim().is_empty() && ed.primary > 0;
+        if ui.add_enabled(ok, egui::Button::new("Ramp from 1st color").small()).on_hover_text("5 shades, hue-shifted (shadows cool, highlights warm)").clicked()
+            && let Ok(hex) = pixelforge_core::palette::ramp_default(&to_hex(s.color(ed.primary)))
+            && let Ok(colors) = hex.iter().map(|h| pixelforge_core::color::parse_hex(h)).collect::<pixelforge_core::Result<Vec<_>>>()
+        {
+            action = Some(ProjectAction::AddRamp(Ramp { name: ramp_name.trim().to_string(), colors, weights: vec![] }));
+            ramp_name.clear();
+        }
+        if ui.add_enabled(!ramp_name.trim().is_empty() && s.palette.len() >= 2, egui::Button::new("From palette").small()).on_hover_text("This sprite's colors, dark to light").clicked() {
+            let mut colors = s.palette.clone();
+            colors.sort_by(|a, b| pixelforge_core::pixelize::oklab::from_rgb([a[0], a[1], a[2]])[0].total_cmp(&pixelforge_core::pixelize::oklab::from_rgb([b[0], b[1], b[2]])[0]));
+            action = Some(ProjectAction::AddRamp(Ramp { name: ramp_name.trim().to_string(), colors, weights: vec![] }));
+            ramp_name.clear();
+        }
+    });
+    action
+}
+
 fn swatch(ui: &egui::Ui, rect: egui::Rect, s: &Sprite, idx: u8) {
     let p = ui.painter();
     if idx == 0 || s.color(idx)[3] < 255 {
@@ -799,7 +1035,10 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.check_files(now);
-        if self.pending.is_none() {
+        if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
+            self.start_import(&p);
+        }
+        if self.pending.is_none() && self.import.is_none() {
             self.shortcuts(&ctx);
         }
         self.animate(&ctx);
@@ -819,7 +1058,7 @@ impl eframe::App for App {
             });
         });
         let mut warn = None;
-        let pending = self.pending.is_some();
+        let pending = self.pending.is_some() || self.import.is_some();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.dir.is_none() {
                 ui.centered_and_justified(|ui| ui.label("Open a pixelforge folder (the one with your sprite .json files) to begin."));
@@ -878,6 +1117,7 @@ impl eframe::App for App {
         if let Some(w) = warn {
             self.status = w;
         }
+        self.import_dialog(&ctx);
         self.unsaved_dialog(&ctx);
     }
 }

@@ -1,5 +1,7 @@
 //! pixelforge from the command line. Grows into the batch exporter and the MCP server.
 
+mod pixelize;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -8,7 +10,7 @@ use pixelforge_core::workspace::{self, DocKind};
 use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 #[derive(Parser)]
-#[command(name = "pixelforge-cli", about = "List, render and export pixelforge documents")]
+#[command(name = "pixelforge-cli", about = "List, render, export and pixelize pixelforge documents")]
 struct Cli {
     /// Workspace folder (default: $PIXELFORGE_DIR or ./art)
     #[arg(long, global = true)]
@@ -50,6 +52,8 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         scale: usize,
     },
+    /// Convert images (AI art, sketches, textures, upscaled pixel art) into pixel-art sprites.
+    Pixelize(Box<pixelize::PixelizeArgs>),
 }
 
 fn main() -> ExitCode {
@@ -91,6 +95,7 @@ fn run(dir: &std::path::Path, command: Command) -> Result<(), Box<dyn std::error
             let ts = workspace::load_sprite(dir, &m.tileset)?;
             upscale(&render_map(&m, &ts, &RenderOptions { top_level, hide_roofs, ..Default::default() }), scale).save_png(&out)?;
         }
+        Command::Pixelize(args) => pixelize::run(dir, *args)?,
     }
     Ok(())
 }

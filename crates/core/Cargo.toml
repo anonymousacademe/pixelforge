@@ -14,3 +14,4 @@ thiserror.workspace = true
 [dev-dependencies]
 # Golden files hold Python floats; parse them exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+png.workspace = true
