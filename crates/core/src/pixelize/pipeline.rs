@@ -289,6 +289,16 @@ pub fn integer_scale(img: &RgbaImage) -> Option<usize> {
     exact.then_some(k)
 }
 
+/// True if the image has at most `n` distinct colours (pixel art does; photos and AI images
+/// have thousands).
+fn few_colours(img: &RgbaImage, n: usize) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    img.data.as_chunks::<4>().0.iter().all(|p| {
+        seen.insert(*p);
+        seen.len() <= n
+    })
+}
+
 /// A cell grid over the work image: cell i spans [x0 + i·cw, x0 + (i+1)·cw).
 #[derive(Clone, Copy, Debug)]
 struct CellGrid {
@@ -453,7 +463,7 @@ pub fn pixelize_sheet(img: &RgbaImage, name: &str, rects: &[Rect], opts: &Pixeli
     let mut exact_pixels = false;
     if kind == SourceKind::TruePixels {
         match integer_scale(img) {
-            Some(k) if k > 1 || img.width.max(img.height) <= 256 => {
+            Some(k) if k > 1 || (img.width.max(img.height) <= MAX_SIDE && few_colours(img, 256)) => {
                 if k > 1 {
                     let mut small = RgbaImage::new(img.width / k, img.height / k);
                     for y in 0..small.height {
