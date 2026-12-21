@@ -65,7 +65,8 @@ in `game/art`.
 
 The hero, villager, slime, bat, chest, tree and signpost sprites were generated with
 [PixelLab](https://www.pixellab.ai) and cleaned up (palette lock, downscale, outline) with
-pixelforge's pipeline; the terrain tiles are pixelforge demo art. Per PixelLab's terms, please
+pixelforge's pipeline, as was the terrain tileset (`pixellab_terrain`: grass, dirt path, water;
+its rocks, bushes, flowers and lily pads are pixelforge demo art locked to its palette). Per PixelLab's terms, please
 don't use those sprites to train AI models.
 
 ```sh
