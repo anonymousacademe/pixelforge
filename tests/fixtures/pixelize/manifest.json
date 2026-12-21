@@ -1,0 +1,58 @@
+{
+ "grid": [
+  {
+   "file": "grid_hero_11_3.png",
+   "sprite": "hero",
+   "crop": null,
+   "factor": 11.3,
+   "bg": [
+    255,
+    0,
+    255
+   ]
+  },
+  {
+   "file": "grid_hero_7_6.png",
+   "sprite": "hero",
+   "crop": null,
+   "factor": 7.6,
+   "bg": [
+    255,
+    0,
+    255
+   ]
+  },
+  {
+   "file": "grid_fantasy_terrain_10_7.png",
+   "sprite": "fantasy_terrain",
+   "crop": [
+    0,
+    0,
+    32,
+    32
+   ],
+   "factor": 10.7,
+   "bg": [
+    255,
+    0,
+    255
+   ]
+  }
+ ],
+ "illustration": {
+  "file": "illustration_gradient.png",
+  "sprite": "hero"
+ },
+ "sheet": {
+  "file": "sheet_four.png",
+  "frames": 4
+ },
+ "texture": {
+  "file": "texture_grass.png"
+ },
+ "true_pixels": {
+  "file": "true_hero_x4.png",
+  "sprite": "hero",
+  "factor": 4
+ }
+}

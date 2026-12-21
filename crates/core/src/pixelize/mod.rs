@@ -2,14 +2,26 @@
 //! options, output is an indexed [`Sprite`] (≤ 61 colours) and notes on each decision.
 //! Decoding image files is left to the apps.
 
+pub mod background;
+pub mod colors;
+pub mod grid;
 pub mod oklab;
 pub mod pil;
+pub mod pipeline;
+pub mod presets;
 pub mod raster;
+pub mod sheet;
 pub mod sketch;
 
 use serde_json::{Map, Value};
 
+pub use grid::Grid;
+pub use pipeline::{
+    Background, Cleanup, Dither, GridMode, GridReport, Layout, Outline, PaletteMode, PixelizeOptions, Pixelized, Ramp, SourceKind, Target,
+    auto_slice, cutout, integer_scale, pixelize, pixelize_sheet,
+};
 pub use raster::{Rgb, RgbaImage};
+pub use sheet::{Rect, grid_rects};
 pub use sketch::{SketchBackground, SketchOptions, pixelize_sketch};
 
 use crate::color::Rgba;
