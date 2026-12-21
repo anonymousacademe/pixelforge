@@ -37,6 +37,7 @@ function Game.new(root, seed)
   self.rng = love.math.newRandomGenerator(seed or os.time())
   self.font = love.graphics.newFont(14)
   self.opened = {} -- "map/marker" -> true for opened chests
+  self.defeated = {} -- "map/marker" -> true for beaten enemies
   self.inventory = {}
   self.gold = 0
   self.hp, self.maxHp = 30, 30
@@ -59,7 +60,8 @@ function Game:enter(name, markerName)
   self.npcs = {}
   local spot
   for _, k in ipairs(m.markers) do
-    if k.type == "npc" or k.type == "chest" or k.props.sprite then
+    local beaten = k.type == "enemy" and self.defeated[name .. "/" .. k.name]
+    if (k.type == "npc" or k.type == "chest" or k.props.sprite) and not beaten then
       local x, y = cellOf(k)
       self.npcs[#self.npcs + 1] = { k = k, x = x, y = y, dir = k.props.facing or "down",
         sheet = k.props.sprite and self.assets:sheet(k.props.sprite) }
@@ -83,6 +85,12 @@ function Game:blocked(x, y)
   return false
 end
 
+function Game:actorAt(x, y)
+  for _, n in ipairs(self.npcs) do
+    if n.x == x and n.y == y then return n end
+  end
+end
+
 -- Try to move one cell. Returns true if the move started.
 function Game:step(dir)
   local p = self.p
@@ -90,7 +98,11 @@ function Game:step(dir)
   p.dir = dir
   local d = DIRS[dir]
   local nx, ny = p.x + d[1], p.y + d[2]
-  if self:blocked(nx, ny) then return false end
+  if self:blocked(nx, ny) then
+    local foe = self:actorAt(nx, ny)
+    if foe and foe.k.type == "enemy" then self:startBattle(foe.k.props.sprite or "enemy", foe) end
+    return false
+  end
   p.moving = { fromX = p.x, fromY = p.y, t = 0 }
   p.x, p.y = nx, ny
   return true
@@ -138,7 +150,10 @@ function Game:interact()
   local d = DIRS[self.p.dir]
   local x, y = self.p.x + d[1], self.p.y + d[2]
   for _, k in ipairs(self:markersAt(x, y)) do
-    if k.type == "npc" then
+    if k.type == "enemy" then
+      self:startBattle(k.props.sprite or "enemy", self:actorAt(x, y))
+      return k
+    elseif k.type == "npc" then
       for _, n in ipairs(self.npcs) do
         if n.k == k then n.dir = ({ up = "down", down = "up", left = "right", right = "left" })[self.p.dir] end
       end
@@ -170,9 +185,9 @@ function Game:interact()
 end
 
 -- Battles: one enemy, Attack or Run.
-function Game:startBattle(enemy)
+function Game:startBattle(enemy, foe)
   local hp = self.rng:random(8, 14)
-  self.battle = { enemy = enemy, sheet = self.assets:sheet(enemy), hp = hp, maxHp = hp, choice = 1,
+  self.battle = { enemy = enemy, foe = foe, sheet = self.assets:sheet(enemy), hp = hp, maxHp = hp, choice = 1,
     log = "A wild " .. enemy .. " appears!" }
   self.state = "battle"
 end
@@ -203,6 +218,12 @@ function Game:battleAction(action)
       local gold = self.rng:random(2, 6)
       self.gold = self.gold + gold
       b.log, b.over, b.won = ("The %s is defeated! You got %d gold."):format(b.enemy, gold), true, true
+      if b.foe then -- an enemy standing on the map stays gone
+        self.defeated[self.mapName .. "/" .. b.foe.k.name] = true
+        for i, n in ipairs(self.npcs) do
+          if n == b.foe then table.remove(self.npcs, i) break end
+        end
+      end
       return
     end
   end

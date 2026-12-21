@@ -86,9 +86,27 @@ local function script()
   at("field", 1, 10, "door leads to the field's arrival marker")
   shot("3_field")
 
-  -- Encounter zone: walk until a battle starts, then fight it out.
+  -- A slime standing in the field: walking into it starts a battle; beaten, it's gone.
+  local seen = 0
+  for _, n in ipairs(game.npcs) do if n.k.type == "enemy" then seen = seen + 1 end end
+  check(seen == 4, "four slimes stand in the field")
+  place(7, 7, "right")
+  check(not go("right"), "the slime blocks the way")
+  check(game.state == "battle" and game.battle.foe ~= nil, "bumping into a slime starts a battle")
+  while game.battle and not game.battle.over do game:battleAction("attack") end
+  local won = game.battle.won
+  press("space")
+  if won then
+    check(not game:blocked(8, 7), "the beaten slime is gone")
+  else
+    game.hp = game.maxHp
+    game:enter("field", "from meadow")
+  end
+
+  -- Encounter zone: random battles while walking (rate forced to 1 for the test).
+  for _, k in ipairs(game.map.markers) do if k.type == "encounter" then k.props.rate = 1 end end
   local steps = 0
-  place(10, 8)
+  place(10, 2)
   while game.state ~= "battle" and steps < 200 do
     go(steps % 20 < 10 and "right" or "left")
     steps = steps + 1

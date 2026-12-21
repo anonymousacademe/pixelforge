@@ -376,7 +376,7 @@ fn check_markers(maps: &[(String, Tilemap)], sprites: &HashSet<String>, warn: &m
                         }
                     }
                 },
-                "npc" => {
+                "npc" | "enemy" => {
                     if let Some(sp) = str_prop(k, "sprite")
                         && !sprites.contains(sp)
                     {

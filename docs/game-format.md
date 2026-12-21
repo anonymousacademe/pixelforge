@@ -87,6 +87,7 @@ The RPG demo understands these types. The export warns about broken references.
 | `npc` | point | `sprite`, `dialogue` (use `\|` to split pages), `facing` (up/down/left/right) |
 | `chest` | point | `item`, `gold` |
 | `sign` | point | `text` |
+| `enemy` | point | `sprite`: stands on the map; walking into it starts a battle, and it stays gone once beaten |
 | `encounter` | box | `enemies` (comma-separated sprite names), `rate` (chance per step, 0..1) |
 
 ## Sprite sheets (`pixelforge-sheet/1`)
