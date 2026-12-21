@@ -15,14 +15,28 @@ pub const FAR: f32 = 0.10;
 fn median(mut v: Vec<f32>) -> f32 {
     v.sort_by(f32::total_cmp);
     let n = v.len();
+    if n == 0 {
+        return 0.0;
+    }
     if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
 }
 
 /// Subject mask (255 = keep): flood from every border pixel through neighbours within `step` of
-/// the pixel they were reached from and within `far` of the border median.
+/// the pixel they were reached from and within `far` of the border median. `step` grows with the
+/// backdrop's grain (up to `far / 2`).
 pub fn gradient_flood(lab: &[Lab], w: usize, h: usize, step: f32, far: f32) -> Plane {
     let border: Vec<usize> = (0..h).flat_map(|y| [y * w, y * w + w - 1]).chain((0..w).flat_map(|x| [x, (h - 1) * w + x])).collect();
     let med: Lab = std::array::from_fn(|c| median(border.iter().map(|&i| lab[i][c]).collect()));
+    // Grainy backdrops (noise, JPEG) differ from pixel to pixel by more than a smooth gradient:
+    // let the step grow to 3× the typical neighbour difference along the border.
+    let noise = median(
+        (0..w - 1)
+            .flat_map(|x| [(x, x + 1), ((h - 1) * w + x, (h - 1) * w + x + 1)])
+            .chain((0..h - 1).flat_map(|y| [(y * w, y * w + w), (y * w + w - 1, y * w + 2 * w - 1)]))
+            .map(|(a, b)| oklab::dist2(lab[a], lab[b]).sqrt())
+            .collect(),
+    );
+    let step = step.max(3.0 * noise).min(far / 2.0);
     let (far2, step2) = (far * far, step * step);
     let near = |i: usize| oklab::dist2(lab[i], med) < far2;
     let mut bg = vec![false; w * h];
@@ -90,5 +104,30 @@ mod tests {
         assert_eq!(m.at(30, 20), 255);
         let kept = m.v.iter().filter(|&&v| v == 255).count();
         assert!((280..=330).contains(&kept), "{kept}");
+    }
+
+    #[test]
+    fn grainy_backdrop_is_removed_too() {
+        // Magenta with ±10 noise per channel around a dark square.
+        let (w, h) = (40, 40);
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % 21) as i32 - 10
+        };
+        let lab: Vec<Lab> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let base = if (12..28).contains(&x) && (12..28).contains(&y) { [30, 30, 60] } else { [255, 0, 255] };
+                let c = base.map(|v: i32| (v + rnd()).clamp(0, 255) as u8);
+                oklab::from_rgb(c)
+            })
+            .collect();
+        let m = gradient_flood(&lab, w, h, STEP, FAR);
+        let kept = m.v.iter().filter(|&&v| v == 255).count();
+        assert_eq!(kept, 16 * 16);
+        assert_eq!(gradient_flood(&lab[..1], 1, 1, STEP, FAR).v.len(), 1);
     }
 }
