@@ -66,4 +66,4 @@ Fixtures in `tests/fixtures/art/` are copies of the Python repo's committed demo
 
 ## License
 
-MIT OR Apache-2.0.
+MIT. See [LICENSE](LICENSE).
