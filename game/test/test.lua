@@ -89,7 +89,7 @@ local function script()
   -- A slime standing in the field: walking into it starts a battle; beaten, it's gone.
   local seen = 0
   for _, n in ipairs(game.npcs) do if n.k.type == "enemy" then seen = seen + 1 end end
-  check(seen == 4, "four slimes stand in the field")
+  check(seen == 4, "four enemies stand in the field")
   place(7, 7, "right")
   check(not go("right"), "the slime blocks the way")
   check(game.state == "battle" and game.battle.foe ~= nil, "bumping into a slime starts a battle")
@@ -112,7 +112,7 @@ local function script()
     steps = steps + 1
   end
   check(game.state == "battle", ("battle starts in the encounter zone (after %d steps)"):format(steps))
-  check(game.battle and game.battle.enemy == "slime", "the enemy comes from the zone's list")
+  check(game.battle and (game.battle.enemy == "slime" or game.battle.enemy == "bat"), "the enemy comes from the zone's list")
   shot("4_battle")
   local turns = 0
   while game.battle and not game.battle.over and turns < 50 do

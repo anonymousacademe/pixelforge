@@ -155,7 +155,7 @@
       "h": 18.0,
       "points": [],
       "props": {
-        "enemies": "slime",
+        "enemies": "slime, bat",
         "rate": 0.05
       }
     },
@@ -176,7 +176,7 @@
     },
     {
       "id": 5,
-      "name": "slime 2",
+      "name": "bat 2",
       "type": "enemy",
       "shape": "point",
       "level": 0,
@@ -186,7 +186,7 @@
       "h": 0,
       "points": [],
       "props": {
-        "sprite": "slime"
+        "sprite": "bat"
       }
     },
     {
@@ -206,7 +206,7 @@
     },
     {
       "id": 7,
-      "name": "slime 4",
+      "name": "bat 4",
       "type": "enemy",
       "shape": "point",
       "level": 0,
@@ -216,7 +216,7 @@
       "h": 0,
       "points": [],
       "props": {
-        "sprite": "slime"
+        "sprite": "bat"
       }
     }
   ]

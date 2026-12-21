@@ -63,6 +63,11 @@ NPCs, read signs, open chests, take doors between maps, and fight turn-based bat
 zones. Everything you meet is placed as markers in the editor. Its art is a pixelforge workspace
 in `game/art`.
 
+The hero, villager, slime, bat, chest, tree and signpost sprites were generated with
+[PixelLab](https://www.pixellab.ai) and cleaned up (palette lock, downscale, outline) with
+pixelforge's pipeline; the terrain tiles are pixelforge demo art. Per PixelLab's terms, please
+don't use those sprites to train AI models.
+
 ```sh
 game/build.sh && love game     # export game/art to game/assets, then play (arrows/WASD, Space)
 game/test/run.sh [shots-dir]   # scripted playthrough with screenshots; needs love 11.5 and a display

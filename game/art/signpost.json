@@ -1,0 +1,83 @@
+{
+  "name": "signpost",
+  "width": 18,
+  "height": 18,
+  "palette": [
+    "#000000",
+    "#000101",
+    "#1b191f",
+    "#3a2218",
+    "#583619",
+    "#71462c",
+    "#39712a",
+    "#855735",
+    "#9a6c3f",
+    "#408e1d",
+    "#4ba23a",
+    "#d67c52",
+    "#d69d71",
+    "#a3d83b",
+    "#fabe98"
+  ],
+  "layers": [
+    {
+      "name": "base",
+      "visible": true
+    }
+  ],
+  "durations": [
+    100
+  ],
+  "cels": [
+    [
+      ".......111........",
+      ".....11dfc1.111...",
+      ".....1dddd11c6611.",
+      ".....1686519dd5561",
+      ".....1666559655541",
+      "...119d6451455551.",
+      ".11ddd66651555551.",
+      "18d8555565144451..",
+      "1663555565541151..",
+      "166555546151.11...",
+      "16653444611.......",
+      "16644414451.......",
+      "16611114441.......",
+      ".11...14441.......",
+      ".....1446411......",
+      "....1714641b1.....",
+      "....1b1662b71.....",
+      "....111111111....."
+    ]
+  ],
+  "tags": [],
+  "notes": "PixelLab trial (signpost): create-image-pixen, transparent. Palette-locked (OKLab). | art_small: union-bbox crop, area resample x0.56 in linear light, locked to the sprite's own 15 colours (per-footprint OKLab snap, dark-detail priority), cleanup, closed 1 px edge outline; 18x18.",
+  "reference": false,
+  "annotations": [],
+  "slices": [
+    {
+      "name": "pivot",
+      "keys": [
+        {
+          "frame": 0,
+          "x": 8,
+          "y": 17,
+          "w": 1,
+          "h": 1,
+          "pivot": [
+            0,
+            0
+          ]
+        }
+      ],
+      "color": "#ff4060"
+    }
+  ],
+  "tile_size": null,
+  "terrains": [],
+  "iso_floor": null,
+  "tile_kinds": {},
+  "wall_sets": [],
+  "tile_props": {},
+  "format": "pixelforge/1"
+}

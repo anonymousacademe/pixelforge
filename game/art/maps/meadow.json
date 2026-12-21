@@ -120,7 +120,7 @@
       "h": 0,
       "points": [],
       "props": {
-        "sprite": "slime",
+        "sprite": "villager",
         "dialogue": "Welcome, traveler!|The field to the east is full of slimes.|Be careful out there.",
         "facing": "down"
       }
@@ -137,7 +137,8 @@
       "h": 0,
       "points": [],
       "props": {
-        "text": "East: the Slime Field"
+        "text": "East: the Slime Field",
+        "sprite": "signpost"
       }
     },
     {
@@ -152,7 +153,8 @@
       "h": 0,
       "points": [],
       "props": {
-        "item": "Potion"
+        "item": "Potion",
+        "sprite": "chest"
       }
     },
     {
@@ -183,6 +185,81 @@
       "h": 0,
       "points": [],
       "props": {}
+    },
+    {
+      "id": 7,
+      "name": "tree 7",
+      "type": "prop",
+      "shape": "point",
+      "level": 0,
+      "x": 1.5,
+      "y": 6.5,
+      "w": 0,
+      "h": 0,
+      "points": [],
+      "props": {
+        "sprite": "tree"
+      }
+    },
+    {
+      "id": 8,
+      "name": "tree 8",
+      "type": "prop",
+      "shape": "point",
+      "level": 0,
+      "x": 7.5,
+      "y": 13.5,
+      "w": 0,
+      "h": 0,
+      "points": [],
+      "props": {
+        "sprite": "tree"
+      }
+    },
+    {
+      "id": 9,
+      "name": "tree 9",
+      "type": "prop",
+      "shape": "point",
+      "level": 0,
+      "x": 16.5,
+      "y": 10.5,
+      "w": 0,
+      "h": 0,
+      "points": [],
+      "props": {
+        "sprite": "tree"
+      }
+    },
+    {
+      "id": 10,
+      "name": "tree 10",
+      "type": "prop",
+      "shape": "point",
+      "level": 0,
+      "x": 20.5,
+      "y": 14.5,
+      "w": 0,
+      "h": 0,
+      "points": [],
+      "props": {
+        "sprite": "tree"
+      }
+    },
+    {
+      "id": 11,
+      "name": "tree 11",
+      "type": "prop",
+      "shape": "point",
+      "level": 0,
+      "x": 15.5,
+      "y": 2.5,
+      "w": 0,
+      "h": 0,
+      "points": [],
+      "props": {
+        "sprite": "tree"
+      }
     }
   ]
 }

@@ -359,7 +359,8 @@ function Game:drawBattle()
   if b.sheet and not b.won then
     local an = Assets.pickAnim(b.sheet, "idle", "down")
     local f = Assets.frameAt(b.sheet, an, self.time)
-    love.graphics.draw(b.sheet.image, b.sheet.quads[f], w / 2, h * 0.5, 0, 8, 8, b.sheet.anchor[1], b.sheet.anchor[2])
+    local k = math.max(2, math.floor(170 / b.sheet.frame[2]))
+    love.graphics.draw(b.sheet.image, b.sheet.quads[f], w / 2, h * 0.5, 0, k, k, b.sheet.anchor[1], b.sheet.anchor[2])
   end
   love.graphics.setFont(self.font)
   self:box(20, 20, 240, 50)

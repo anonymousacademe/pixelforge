@@ -1,0 +1,88 @@
+{
+  "name": "chest",
+  "width": 16,
+  "height": 16,
+  "palette": [
+    "#000000",
+    "#000101",
+    "#1b191f",
+    "#3d1612",
+    "#442006",
+    "#363438",
+    "#583619",
+    "#484945",
+    "#78341f",
+    "#71462c",
+    "#855735",
+    "#945015",
+    "#6b6464",
+    "#9a6c3f",
+    "#7d8898",
+    "#d67c52",
+    "#9caab7",
+    "#d69d71",
+    "#e7b037",
+    "#fabe98",
+    "#fad85b",
+    "#e3ecf1"
+  ],
+  "layers": [
+    {
+      "name": "base",
+      "visible": true
+    }
+  ],
+  "durations": [
+    100
+  ],
+  "cels": [
+    [
+      "...1111.........",
+      "..1h7ii111......",
+      ".1m7eeidhd11....",
+      "1d7eeemaekie111.",
+      "16ab7h7eeaih6661",
+      "117788eba6m64441",
+      "166167ebdd644411",
+      "1636d177d6454661",
+      "1131d38686166331",
+      "1551d16hd6663711",
+      "1a46d1666661mj51",
+      "116377716644gge1",
+      "..11634561419111",
+      "....1161d11311..",
+      "......11j511....",
+      "........11......"
+    ]
+  ],
+  "tags": [],
+  "notes": "PixelLab trial (chest): create-image-pixen, transparent. Palette-locked (OKLab). | art_small: union-bbox crop, area resample x0.50 in linear light, locked to the sprite's own 22 colours (per-footprint OKLab snap, dark-detail priority), cleanup, closed 1 px edge outline; 16x16.",
+  "reference": false,
+  "annotations": [],
+  "slices": [
+    {
+      "name": "pivot",
+      "keys": [
+        {
+          "frame": 0,
+          "x": 8,
+          "y": 15,
+          "w": 1,
+          "h": 1,
+          "pivot": [
+            0,
+            0
+          ]
+        }
+      ],
+      "color": "#ff4060"
+    }
+  ],
+  "tile_size": null,
+  "terrains": [],
+  "iso_floor": null,
+  "tile_kinds": {},
+  "wall_sets": [],
+  "tile_props": {},
+  "format": "pixelforge/1"
+}
