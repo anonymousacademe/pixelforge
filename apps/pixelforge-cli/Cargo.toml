@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 pixelforge-core.workspace = true
 pixelforge-render.workspace = true
 clap = { version = "4", features = ["derive"] }

@@ -127,6 +127,12 @@
       "direction": "forward"
     }
   ],
+  "tile_size": null,
+  "terrains": [],
+  "iso_floor": null,
+  "tile_kinds": {},
+  "wall_sets": [],
+  "format": "pixelforge/1",
   "notes": "PixelLab trial (slime): create-image-pixen 32x32 + animate-pixminimax idle. Palette-locked (OKLab). | art_small: union-bbox crop, area resample x0.50 in linear light, locked to the sprite's own 10 colours (per-footprint OKLab snap, dark-detail priority), cleanup, closed 1 px edge outline; 16x16.",
   "reference": false,
   "annotations": [],
@@ -149,11 +155,12 @@
       "color": "#ff4060"
     }
   ],
-  "tile_size": null,
-  "terrains": [],
-  "iso_floor": null,
-  "tile_kinds": {},
-  "wall_sets": [],
   "tile_props": {},
-  "format": "pixelforge/1"
+  "asset": {
+    "tags": [
+      "enemy"
+    ],
+    "source": "PixelLab",
+    "terms": "PixelLab terms: you own it; not for AI training"
+  }
 }

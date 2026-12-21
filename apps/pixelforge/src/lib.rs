@@ -2,6 +2,7 @@
 //! levels and markers), and see edits made elsewhere live. The window lives in main.rs; this library is
 //! the app itself, so tests can drive it.
 
+pub mod assets_view;
 mod canvas;
 pub mod editor;
 mod gameprops;
@@ -78,6 +79,9 @@ pub struct App {
     pub project: Project,
     /// New ramp name in the inspector.
     ramp_name: String,
+    /// The Assets view (shown instead of the canvas while `show_assets`).
+    pub assets: assets_view::AssetsView,
+    pub show_assets: bool,
 }
 
 /// The project palette and ramps (`.pixelforge/project.json`), reloaded when the file changes.
@@ -129,6 +133,8 @@ impl App {
             import: None,
             project: Project::default(),
             ramp_name: String::new(),
+            assets: Default::default(),
+            show_assets: false,
         };
         if let Some(d) = dir {
             app.set_dir(d);
@@ -172,6 +178,29 @@ impl App {
         self.dir = Some(dir);
         self.open = None;
         self.import = None;
+        self.assets = Default::default();
+    }
+
+    /// Carry out what the Assets view asked for.
+    pub fn assets_action(&mut self, a: assets_view::Action) {
+        match a {
+            assets_view::Action::Open(e) => {
+                self.show_assets = false;
+                if self.open.as_ref().is_none_or(|o| o.entry.path != e.path) {
+                    self.request(Pending::Open(e));
+                }
+            }
+            assets_view::Action::Status(s) => self.status = s,
+            assets_view::Action::Changed { gone, message } => {
+                if let Some(dir) = &self.dir {
+                    self.docs = workspace::scan(dir);
+                }
+                if self.open.as_ref().is_some_and(|o| o.entry.path == gone) {
+                    self.open = None;
+                }
+                self.status = message;
+            }
+        }
     }
 
     /// Open the pixelize dialog on an image file (PNG, JPEG or WebP).
@@ -379,6 +408,9 @@ impl App {
                 self.request(Pending::Folder(d));
             }
         });
+        if self.dir.is_some() {
+            ui.toggle_value(&mut self.show_assets, "Assets").on_hover_text("Browse, tag and manage every sprite, tileset and map");
+        }
         if self.dir.is_some()
             && ui.button("Import image…").on_hover_text("Pixelize a PNG, JPEG or WebP into a new sprite (or drop the file on the window)").clicked()
             && let Some(p) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file()
@@ -418,7 +450,8 @@ impl App {
                     if selected && unsaved {
                         label.push_str("  *");
                     }
-                    if ui.selectable_label(selected, label).clicked() && !selected {
+                    let r = ui.selectable_label(selected, label);
+                    if r.clicked() && (!selected || self.show_assets) {
                         pick = Some(d.clone());
                     }
                 }
@@ -426,12 +459,25 @@ impl App {
             }
         });
         if let Some(d) = pick {
-            self.request(Pending::Open(d));
+            self.show_assets = false;
+            if self.open.as_ref().is_none_or(|o| o.entry.path != d.path) {
+                self.request(Pending::Open(d));
+            }
         }
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
+        if self.show_assets
+            && let Some(dir) = self.dir.clone()
+        {
+            let busy = self.open.as_ref().filter(|o| o.unsaved()).map(|o| o.entry.path.clone());
+            let act = egui::ScrollArea::vertical().show(ui, |ui| self.assets.details(ui, &dir, &self.checker, busy.as_deref())).inner;
+            if let Some(a) = act {
+                self.assets_action(a);
+            }
+            return;
+        }
         let mut action = None;
         let mut save = false;
         let Some(o) = &mut self.open else {
@@ -1038,7 +1084,7 @@ impl eframe::App for App {
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
             self.start_import(&p);
         }
-        if self.pending.is_none() && self.import.is_none() {
+        if self.pending.is_none() && self.import.is_none() && !self.show_assets {
             self.shortcuts(&ctx);
         }
         self.animate(&ctx);
@@ -1062,6 +1108,15 @@ impl eframe::App for App {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.dir.is_none() {
                 ui.centered_and_justified(|ui| ui.label("Open a pixelforge folder (the one with your sprite .json files) to begin."));
+                return;
+            }
+            if self.show_assets {
+                let dir = self.dir.clone().expect("checked above");
+                self.assets.refresh(&dir, &self.docs);
+                let act = egui::Frame::new().inner_margin(8.0).show(ui, |ui| self.assets.grid(ui, &dir, &self.checker)).inner;
+                if let Some(a) = act {
+                    self.assets_action(a);
+                }
                 return;
             }
             let Some(o) = &mut self.open else {

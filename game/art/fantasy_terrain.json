@@ -266,10 +266,6 @@
     ]
   ],
   "tags": [],
-  "notes": "Top-down fantasy RPG terrain, 16x16, light from the top-left. Layers in maps: dirt (ground), grass terrain over it, water terrain on top; terrain tiles are transparent outside their edge. Sources: grass 0-4, water 8-12 (island, hstrip, vstrip, cross, fill). 5-6 dirt, 7 flowers, 13 rock, 14 bush, 15 lily pad.",
-  "reference": false,
-  "annotations": [],
-  "slices": [],
   "tile_size": [
     16,
     16
@@ -332,7 +328,8 @@
         "247": 60,
         "253": 61,
         "255": 62
-      }
+      },
+      "kind": ""
     },
     {
       "name": "water",
@@ -391,10 +388,18 @@
         "247": 108,
         "253": 109,
         "255": 110
-      }
+      },
+      "kind": ""
     }
   ],
+  "iso_floor": null,
+  "tile_kinds": {},
+  "wall_sets": [],
   "format": "pixelforge/1",
+  "notes": "Top-down fantasy RPG terrain, 16x16, light from the top-left. Layers in maps: dirt (ground), grass terrain over it, water terrain on top; terrain tiles are transparent outside their edge. Sources: grass 0-4, water 8-12 (island, hstrip, vstrip, cross, fill). 5-6 dirt, 7 flowers, 13 rock, 14 bush, 15 lily pad.",
+  "reference": false,
+  "annotations": [],
+  "slices": [],
   "terrain_props": {
     "water": {
       "solid": true
@@ -407,5 +412,12 @@
     "14": {
       "solid": true
     }
+  },
+  "asset": {
+    "tags": [
+      "terrain"
+    ],
+    "source": "pixelforge demo art",
+    "terms": "MIT"
   }
 }

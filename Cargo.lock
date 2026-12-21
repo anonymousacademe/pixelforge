@@ -2747,6 +2747,7 @@ dependencies = [
  "clap",
  "pixelforge-core",
  "pixelforge-render",
+ "serde_json",
 ]
 
 [[package]]

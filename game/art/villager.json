@@ -240,6 +240,12 @@
       "direction": "forward"
     }
   ],
+  "tile_size": null,
+  "terrains": [],
+  "iso_floor": null,
+  "tile_kinds": {},
+  "wall_sets": [],
+  "format": "pixelforge/1",
   "notes": "PixelLab trial (villager): create-character-v3 32x32 low top-down. Animations: pixminimax template actions per direction (S/N/W); east = mirrored west. Palette-locked (OKLab). Pivot slice = feet. Prompt: elderly village baker, white apron over a mustard-yellow dress, grey hair in a bun, rosy cheeks, friendly",
   "reference": false,
   "annotations": [],
@@ -262,11 +268,12 @@
       "color": "#ff4060"
     }
   ],
-  "tile_size": null,
-  "terrains": [],
-  "iso_floor": null,
-  "tile_kinds": {},
-  "wall_sets": [],
   "tile_props": {},
-  "format": "pixelforge/1"
+  "asset": {
+    "tags": [
+      "character"
+    ],
+    "source": "PixelLab",
+    "terms": "PixelLab terms: you own it; not for AI training"
+  }
 }

@@ -53,7 +53,7 @@ fn frames() -> Layout {
     Layout::Frames
 }
 
-const KEY: &str = "pixelize";
+pub const KEY: &str = "pixelize";
 
 impl Recipe {
     pub fn new(source: String, options: PixelizeOptions) -> Recipe {

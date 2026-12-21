@@ -31,7 +31,18 @@ cargo run --release -p pixelforge-cli -- --dir path/to/art export -o game/assets
 cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize hero.png --preset char16x24 --palette project
 cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize sheet.png -o walk.json --slice auto --size 16x24
 cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize grass.png --preset tile16 --ramp project
+cargo run --release -p pixelforge-cli -- --dir path/to/art assets list --tag enemy
+cargo run --release -p pixelforge-cli -- --dir path/to/art assets rename slime "green slime"   # maps follow
 ```
+
+**Assets.** The Assets button shows every sprite, tileset and map as a thumbnail grid
+(animated on hover) with search and filters by kind, tag, status, source and "not used by maps".
+Selecting one shows its size, animations, status (placeholder / draft / final), source, terms
+of use and tags, which maps use it (markers, encounters, doors, tilesets), and broken
+references. Rename updates every map that refers to the asset; Delete moves it to the
+workspace's `.trash/` folder after warning about maps that use it. The metadata is stored in each
+file under `"asset"`. `pixelforge-cli assets list | show | set | check | rename | delete` does the
+same from the command line (`check` fails on broken references, for scripts).
 
 **Game export.** "Export game" in the app (or `pixelforge-cli export`) writes `game.json`,
 one self-contained JSON per map (layer roles, collision, wall edges, markers), tileset PNGs and
@@ -78,10 +89,10 @@ game/test/run.sh [shots-dir]   # scripted playthrough with screenshots; needs lo
 
 | Crate | What |
 |---|---|
-| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save) and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export, and image-to-pixel-art (`pixelize`). No UI. |
+| `crates/core` | Documents (sprites, tilesets, tilemaps, JSON load/save), asset index and metadata, and the engine: drawing ops, autotiling and roofs, iso geometry and wall sets, map editing rules, cutaway, lint, palette ramps, templates, markers, Tiled export, and image-to-pixel-art (`pixelize`). No UI. |
 | `crates/render` | Sprite compositing and map drawing (orthogonal, isometric with levels, cutaway, shadows, lighting, markers) to RGBA; PNG/JPEG/WebP decoding; the game export. |
 | `apps/pixelforge` | The desktop app (egui). |
-| `apps/pixelforge-cli` | Command line: list, render, export, pixelize. Will host the MCP server. |
+| `apps/pixelforge-cli` | Command line: list, render, export, pixelize, assets. Will host the MCP server. |
 | `game` | The LÖVE RPG demo (Lua) and its art. |
 
 Not ported yet: the character/figure renderer, the MCP server, the map editor's stairs brush
@@ -111,6 +122,8 @@ cargo test
   palette, sheets, grid.
 - `apps/pixelforge/tests/ui.rs`: drives the app off-screen and saves screenshots
   (to `$PF_SHOTS`, default `/tmp/pixelforge-ui`).
+- `crates/core/tests/assets.rs` and `apps/pixelforge/tests/assets.rs`: the asset index, metadata,
+  rename and delete on a copy of the RPG demo's art, in core and in the Assets view.
 - `apps/pixelforge/tests/edit.rs` and `mapedit.rs`: draw on a sprite and edit maps with the
   mouse off-screen (terrain, walls, erasing, markers), undo, redo and save, on a temporary copy
   of the fixtures.
