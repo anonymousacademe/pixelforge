@@ -1,0 +1,14 @@
+[package]
+name = "pixelforge-gen"
+description = "Generate pixel art with AI services (PixelLab) into pixelforge workspaces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pixelforge-core.workspace = true
+pixelforge-render.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq = "3"
+base64 = "0.22"

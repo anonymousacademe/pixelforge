@@ -114,6 +114,8 @@ pub struct Asset {
     pub reference: bool,
     /// Made by pixelize: the source image as stored in its recipe.
     pub pixelized_from: Option<String>,
+    /// Made by an AI service: what was asked for (to regenerate or vary it).
+    pub generated: Option<crate::generate::Request>,
     pub notes: String,
 }
 
@@ -139,6 +141,9 @@ impl Asset {
         }
         if self.pixelized_from.is_some() {
             return ("pixelize".into(), true);
+        }
+        if self.generated.is_some() {
+            return ("PixelLab".into(), true);
         }
         if self.notes.to_lowercase().contains("pixellab") {
             return ("PixelLab".into(), true);
@@ -264,6 +269,7 @@ fn read_asset(e: &DocEntry) -> Option<(Asset, Value)> {
                 tileset: String::new(),
                 reference: v["reference"] == true,
                 pixelized_from: v[crate::pixelize::recipe::KEY]["source"].as_str().map(str::to_string),
+                generated: serde_json::from_value(v[crate::generate::KEY]["request"].clone()).ok(),
                 notes: str_of(&v["notes"]),
             }
         }
@@ -281,6 +287,7 @@ fn read_asset(e: &DocEntry) -> Option<(Asset, Value)> {
             tileset: str_of(&v["tileset"]),
             reference: false,
             pixelized_from: None,
+            generated: None,
             notes: str_of(&v["notes"]),
         },
     };

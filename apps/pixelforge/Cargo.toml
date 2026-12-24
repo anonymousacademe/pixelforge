@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+pixelforge-gen = { path = "../../crates/gen" }
 pixelforge-core.workspace = true
 pixelforge-render.workspace = true
 eframe = "0.38"

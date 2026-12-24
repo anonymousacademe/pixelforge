@@ -60,12 +60,19 @@ impl Image {
     }
 
     pub fn save_png(&self, path: &Path) -> std::io::Result<()> {
-        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        let mut enc = png::Encoder::new(file, self.width as u32, self.height as u32);
+        std::fs::write(path, self.png_bytes()?)
+    }
+
+    /// The image as an RGBA PNG file's bytes.
+    pub fn png_bytes(&self) -> std::io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         let mut w = enc.write_header().map_err(std::io::Error::other)?;
-        w.write_image_data(&self.data).map_err(std::io::Error::other)
+        w.write_image_data(&self.data).map_err(std::io::Error::other)?;
+        w.finish().map_err(std::io::Error::other)?;
+        Ok(out)
     }
 
     /// Any 8-bit PNG, converted to RGBA.

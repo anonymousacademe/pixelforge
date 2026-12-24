@@ -1,0 +1,302 @@
+//! The PixelLab provider against a fake PixelLab: every mode end to end through `run`, with
+//! job polling, image URLs, the one-job-at-a-time fallback, the ledger and provenance. Spends
+//! nothing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use pixelforge_core::generate::{self, Provenance, Request};
+use pixelforge_core::{Sprite, assets};
+use pixelforge_gen::{Error, PixelLab, Result, Transport, run};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct State {
+    generations: f64,
+    /// Job id → polls left before it completes, and its final last_response.
+    jobs: HashMap<String, (u32, Value)>,
+    posts: Vec<(String, Value)>,
+    /// Refuse multi-direction animate-character calls (like a plan allowing one job at a time).
+    one_at_a_time: bool,
+    next: u32,
+    fail_jobs: bool,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<State>>);
+
+/// A w×h figure: a filled rectangle with a darker bottom row (feet), shaded by `shade`.
+fn figure(w: usize, h: usize, shade: u8) -> Vec<u8> {
+    let mut img = pixelforge_render::Image::new(w, h);
+    for y in h / 4..h - 1 {
+        for x in w / 3..w - w / 3 {
+            img.put(x, y, [shade, 80, 60, 255]);
+        }
+    }
+    for x in w / 3..w - w / 3 {
+        img.put(x, h - 1, [20, 20, 30, 255]);
+    }
+    img.put(w - w / 3, h / 2, [shade, 80, 60, 255]); // a hand on one side
+    img.png_bytes().unwrap()
+}
+
+fn b64(bytes: &[u8]) -> Value {
+    json!({"type": "base64", "base64": base64::engine::general_purpose::STANDARD.encode(bytes), "format": "png"})
+}
+
+fn wang_tile(n: u8) -> (Vec<u8>, Value) {
+    let corners = [n & 1 != 0, n & 2 != 0, n & 4 != 0, n & 8 != 0];
+    let mut img = pixelforge_render::Image::new(16, 16);
+    let f = |b: bool| if b { 1.0 } else { 0.0 };
+    for y in 0..16 {
+        for x in 0..16 {
+            let (u, w) = ((x as f64 + 0.5) / 16.0, (y as f64 + 0.5) / 16.0);
+            let v = (1.0 - u) * (1.0 - w) * f(corners[0]) + u * (1.0 - w) * f(corners[1]) + (1.0 - u) * w * f(corners[2]) + u * w * f(corners[3]);
+            img.put(x, y, if v > 0.5 { [40, 60, 200, 255] } else { [40, 160, 40, 255] });
+        }
+    }
+    let name = |b: bool| if b { "lower" } else { "upper" };
+    (img.png_bytes().unwrap(), json!({"NW": name(corners[0]), "NE": name(corners[1]), "SW": name(corners[2]), "SE": name(corners[3])}))
+}
+
+impl Fake {
+    fn new(generations: f64) -> Fake {
+        let f = Fake::default();
+        f.0.lock().unwrap().generations = generations;
+        f
+    }
+
+    fn job(st: &mut State, cost: f64, last: Value) -> String {
+        st.next += 1;
+        st.generations -= cost;
+        let id = format!("job{}", st.next);
+        st.jobs.insert(id.clone(), (2, last));
+        id
+    }
+}
+
+impl Transport for Fake {
+    fn get(&self, path: &str) -> Result<Vec<u8>> {
+        let mut st = self.0.lock().unwrap();
+        if let Some(rest) = path.strip_prefix("https://img.test/") {
+            // rot/<dir>.png or anim/<tag>/<dir>/<i>.png
+            let shade = 100 + (rest.len() % 7) as u8 * 20;
+            return Ok(figure(32, 32, shade));
+        }
+        let v = if path == "/balance" {
+            json!({"credits": {"type": "usd", "usd": 0.0}, "subscription": {"type": "generations", "status": "active", "plan": "Tier 1", "generations": st.generations, "total": 2000.0}})
+        } else if let Some(id) = path.strip_prefix("/background-jobs/") {
+            let fail = st.fail_jobs;
+            let (left, last) = st.jobs.get_mut(id).expect("known job");
+            if *left > 0 {
+                *left -= 1;
+                json!({"id": id, "status": "processing", "created_at": "now"})
+            } else if fail {
+                json!({"id": id, "status": "failed", "created_at": "now", "last_response": {"detail": "content filter"}})
+            } else {
+                json!({"id": id, "status": "completed", "created_at": "now", "last_response": last})
+            }
+        } else if path.starts_with("/tilesets/") {
+            let tiles: Vec<Value> = (0..16u8)
+                .map(|n| {
+                    let (png, corners) = wang_tile(n);
+                    json!({"id": format!("t{n}"), "name": "x", "image": b64(&png), "corners": corners})
+                })
+                .collect();
+            json!({"tileset": {"total_tiles": 16, "tile_size": {"width": 16, "height": 16}, "terrain_types": ["lower", "upper"], "tiles": tiles}, "metadata": {}})
+        } else if path.starts_with("/characters/") {
+            let walk: Vec<Value> = ["south", "north", "west"]
+                .iter()
+                .map(|d| json!({"direction": d, "frame_count": 4, "frames": (0..4).map(|i| format!("https://img.test/anim/walk/{d}/{i}.png")).collect::<Vec<_>>()}))
+                .collect();
+            json!({
+                "id": "c1", "name": "knight", "status": "completed",
+                "rotation_urls": {"south": "https://img.test/rot/s.png", "north": "https://img.test/rot/n.png", "west": "https://img.test/rot/w.png", "east": "https://img.test/rot/e.png"},
+                "animations": [{"animation_type": "walking", "display_name": "walk", "animation_group_id": "g1", "directions": walk}],
+            })
+        } else {
+            return Err(Error::Http { provider: "fake".into(), status: 404, message: path.into() });
+        };
+        Ok(serde_json::to_vec(&v).unwrap())
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        let mut st = self.0.lock().unwrap();
+        st.posts.push((path.into(), body.clone()));
+        Ok(match path {
+            "/create-image-pixen" => {
+                st.generations -= 1.0;
+                json!({"image": b64(&figure(32, 32, 160)), "usage": {"type": "generations", "generations": 1}})
+            }
+            "/create-tileset" => {
+                let job = Fake::job(&mut st, 1.0, json!({}));
+                json!({"background_job_id": job, "tileset_id": "ts1", "status": "processing"})
+            }
+            "/create-character-v3" => {
+                let job = Fake::job(&mut st, 2.0, json!({}));
+                json!({"background_job_id": job, "character_id": "c1", "status": "processing"})
+            }
+            "/animate-character" => {
+                let dirs = body["directions"].as_array().unwrap().len();
+                if st.one_at_a_time && dirs > 1 {
+                    return Err(Error::Http { provider: "PixelLab".into(), status: 403, message: "one generation at a time".into() });
+                }
+                let jobs: Vec<String> = (0..dirs).map(|_| Fake::job(&mut st, 1.0, json!({}))).collect();
+                json!({"background_job_ids": jobs, "directions": body["directions"], "animation_group_id": "g1", "status": "processing"})
+            }
+            "/animate-pixminimax" => {
+                let frames: Vec<Value> = (0..4).map(|i| b64(&figure(32, 32, 100 + i * 30))).collect();
+                let job = Fake::job(&mut st, 1.0, json!({"images": frames}));
+                json!({"background_job_id": job})
+            }
+            _ => return Err(Error::Http { provider: "fake".into(), status: 404, message: path.into() }),
+        })
+    }
+}
+
+fn provider(f: &Fake) -> PixelLab {
+    let mut p = PixelLab::with(Box::new(f.clone()));
+    p.poll_every = Duration::ZERO;
+    p
+}
+
+fn workspace(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("pixelforge-gen-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("maps")).unwrap();
+    d
+}
+
+fn quiet() -> impl FnMut(&str) {
+    |_: &str| {}
+}
+
+fn image_req() -> Request {
+    Request::Image { prompt: "wooden chest".into(), width: 32, height: 32, view: "high top-down".into(), outline: "single color black outline".into(), detail: "medium detail".into(), transparent: true, seed: Some(7) }
+}
+
+#[test]
+fn image_is_saved_with_provenance_and_logged() {
+    let ws = workspace("image");
+    let fake = Fake::new(100.0);
+    let r = run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).unwrap();
+    assert_eq!((r.estimate, r.used, r.left), (1.0, Some(1.0), Some(99.0)));
+    let s = Sprite::load(&ws.join("chest.json")).unwrap();
+    assert_eq!((s.width, s.height), (32, 32));
+    let p = Provenance::of(&s).unwrap();
+    assert_eq!(p.provider, "pixellab");
+    assert_eq!(p.request, image_req());
+    let meta = assets::Meta::of(&s.extra);
+    assert_eq!(meta.source, "PixelLab");
+    assert_eq!(meta.terms, generate::PIXELLAB_TERMS);
+    assert!(s.extra["slices"][0]["name"] == "pivot");
+    let body = fake.0.lock().unwrap().posts[0].1.clone();
+    assert_eq!(body["image_size"]["width"], 32);
+    assert_eq!(body["seed"], 7);
+    let log = generate::ledger(&ws);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].used, Some(1.0));
+    // The name is taken now: refused before anything is spent.
+    let before = fake.0.lock().unwrap().posts.len();
+    assert!(run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).is_err());
+    assert_eq!(fake.0.lock().unwrap().posts.len(), before);
+}
+
+#[test]
+fn character_with_walk_and_mirrored_east() {
+    let ws = workspace("character");
+    for one_at_a_time in [false, true] {
+        let fake = Fake::new(100.0);
+        fake.0.lock().unwrap().one_at_a_time = one_at_a_time;
+        let req = Request::Character {
+            prompt: "a knight in silver armour".into(),
+            size: 32,
+            view: "low top-down".into(),
+            outline: "single color black outline".into(),
+            detail: "medium detail".into(),
+            directions: 4,
+            animations: vec!["walking".into()],
+            frames: 4,
+            mirror_east: true,
+            seed: None,
+        };
+        let name = if one_at_a_time { "knight_b" } else { "knight" };
+        let mut said = Vec::new();
+        let r = run(&provider(&fake), &ws, name, &req, &mut |m: &str| said.push(m.to_string())).unwrap();
+        assert_eq!(r.used, Some(5.0), "2 for the character, 1 per direction (south, north, west)");
+        assert_eq!(r.estimate, 2.0 + 3.0);
+        let s = Sprite::load(&ws.join(format!("{name}.json"))).unwrap();
+        let tags: Vec<&str> = s.tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(tags, ["idle_down", "idle_up", "idle_left", "idle_right", "walk_down", "walk_up", "walk_left", "walk_right"]);
+        assert!(said.iter().any(|m| m.starts_with("Making the walk animation")), "{said:?}");
+        let anim_posts: Vec<Value> = fake.0.lock().unwrap().posts.iter().filter(|(p, _)| p == "/animate-character").map(|(_, b)| b.clone()).collect();
+        if one_at_a_time {
+            // The refused 3-direction call, then one per direction in the same group.
+            assert_eq!(anim_posts.len(), 4);
+            assert_eq!(anim_posts[3]["animation_group_id"], "g1");
+        } else {
+            assert_eq!(anim_posts.len(), 1);
+            assert_eq!(anim_posts[0]["directions"], json!(["south", "north", "west"]));
+        }
+        assert_eq!(Provenance::of(&s).unwrap().ids["character"], "c1");
+    }
+}
+
+#[test]
+fn tileset_becomes_a_terrain_with_collision() {
+    let ws = workspace("tileset");
+    let fake = Fake::new(10.0);
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, seed: None };
+    run(&provider(&fake), &ws, "pond", &req, &mut quiet()).unwrap();
+    let s = Sprite::load(&ws.join("pond.json")).unwrap();
+    assert_eq!(s.tile_size, Some([16, 16]));
+    assert_eq!(s.terrains[0].name, "water");
+    assert_eq!(s.extra["terrain_props"]["water"]["solid"], true);
+    assert_eq!(assets::Meta::of(&s.extra).tags, ["terrain"]);
+    let body = fake.0.lock().unwrap().posts[0].1.clone();
+    assert_eq!((body["lower_description"].as_str(), body["upper_description"].as_str()), (Some("pond water"), Some("short grass")));
+}
+
+#[test]
+fn animate_a_workspace_sprite() {
+    let ws = workspace("animate");
+    let fake = Fake::new(10.0);
+    run(&provider(&fake), &ws, "slime", &image_req(), &mut quiet()).unwrap();
+    let req = Request::Animate { sprite: "slime".into(), frame: 0, motion: "bouncing".into(), tag: "idle".into(), frames: 4, seed: None };
+    run(&provider(&fake), &ws, "slime_idle", &req, &mut quiet()).unwrap();
+    let s = Sprite::load(&ws.join("slime_idle.json")).unwrap();
+    assert_eq!(s.frame_count(), 4);
+    assert_eq!(s.tags[0].name, "idle");
+    let body = fake.0.lock().unwrap().posts.last().unwrap().1.clone();
+    assert!(body["first_frame"]["base64"].as_str().unwrap().len() > 50, "the frame is sent as PNG");
+}
+
+#[test]
+fn failures_are_logged_and_save_nothing() {
+    let ws = workspace("fail");
+    let fake = Fake::new(10.0);
+    fake.0.lock().unwrap().fail_jobs = true;
+    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, seed: None };
+    let e = run(&provider(&fake), &ws, "lava", &req, &mut quiet()).unwrap_err().to_string();
+    assert!(e.contains("content filter"), "{e}");
+    assert!(!ws.join("lava.json").exists());
+    let log = generate::ledger(&ws);
+    assert_eq!(log[0].error.as_deref(), Some(e.as_str()));
+    // Not enough generations: refused before spending.
+    let poor = Fake::new(3.0);
+    let big = Request::Character { prompt: "x".into(), size: 32, view: "side".into(), outline: "lineless".into(), detail: "low detail".into(), directions: 4, animations: vec!["walking".into()], frames: 8, mirror_east: true, seed: None };
+    assert!(run(&provider(&poor), &ws, "x", &big, &mut quiet()).unwrap_err().to_string().contains("needs about 5"));
+    assert!(poor.0.lock().unwrap().posts.is_empty());
+}
+
+#[test]
+fn suggested_names_are_free() {
+    let ws = workspace("names");
+    assert_eq!(pixelforge_gen::suggest_name(&ws, &image_req()), "wooden_chest");
+    std::fs::write(ws.join("wooden_chest.json"), "{}").unwrap();
+    assert_eq!(pixelforge_gen::suggest_name(&ws, &image_req()), "wooden_chest_2");
+    let _ = Path::new("");
+}

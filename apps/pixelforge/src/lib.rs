@@ -5,6 +5,7 @@
 pub mod assets_view;
 mod canvas;
 pub mod editor;
+pub mod generator;
 mod gameprops;
 pub mod importer;
 pub mod mapeditor;
@@ -82,6 +83,10 @@ pub struct App {
     /// The Assets view (shown instead of the canvas while `show_assets`).
     pub assets: assets_view::AssetsView,
     pub show_assets: bool,
+    /// The Generate dialog, while open.
+    pub generate: Option<Box<generator::Generate>>,
+    /// Makes the AI provider (PixelLab; a fake in tests).
+    pub gen_factory: generator::ProviderFactory,
 }
 
 /// The project palette and ramps (`.pixelforge/project.json`), reloaded when the file changes.
@@ -135,6 +140,8 @@ impl App {
             ramp_name: String::new(),
             assets: Default::default(),
             show_assets: false,
+            generate: None,
+            gen_factory: generator::pixellab(),
         };
         if let Some(d) = dir {
             app.set_dir(d);
@@ -181,6 +188,47 @@ impl App {
         self.assets = Default::default();
     }
 
+    /// Open the Generate dialog, optionally filled in from an earlier request or set to animate a sprite.
+    pub fn open_generate(&mut self, request: Option<&pixelforge_core::generate::Request>, animate: Option<String>) {
+        let Some(dir) = self.dir.clone() else { return };
+        if self.generate.as_ref().is_some_and(|g| g.running) {
+            self.status = "A generation is still running".into();
+            return;
+        }
+        let mut g = Box::new(generator::Generate::new(&dir, self.gen_factory.clone()));
+        if let Some(r) = request {
+            g.load(r);
+        }
+        if let Some(s) = animate {
+            g.mode = generator::Mode::Animate;
+            g.sprite = s;
+        } else if request.is_none()
+            && let Some(o) = &self.open
+            && o.entry.kind == DocKind::Sprite
+        {
+            g.sprite = o.entry.name.clone();
+        }
+        self.generate = Some(g);
+    }
+
+    fn generate_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(dir), Some(g)) = (self.dir.clone(), &mut self.generate) else { return };
+        let names = generator::sprite_names(&self.docs);
+        match generator::show(ctx, g, &dir, &names) {
+            None => {}
+            Some(generator::Outcome::Close) => self.generate = None,
+            Some(generator::Outcome::Made { name, message }) => {
+                self.generate = None;
+                self.docs = workspace::scan(&dir);
+                self.status = message;
+                if let Some(e) = self.docs.iter().find(|d| d.kind == DocKind::Sprite && d.name == name).cloned() {
+                    self.show_assets = false;
+                    self.request(Pending::Open(e));
+                }
+            }
+        }
+    }
+
     /// Carry out what the Assets view asked for.
     pub fn assets_action(&mut self, a: assets_view::Action) {
         match a {
@@ -191,6 +239,7 @@ impl App {
                 }
             }
             assets_view::Action::Status(s) => self.status = s,
+            assets_view::Action::Generate { request, animate } => self.open_generate(request.as_ref(), animate),
             assets_view::Action::Changed { gone, message } => {
                 if let Some(dir) = &self.dir {
                     self.docs = workspace::scan(dir);
@@ -416,6 +465,9 @@ impl App {
             && let Some(p) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file()
         {
             self.start_import(&p);
+        }
+        if self.dir.is_some() && ui.button("Generate…").on_hover_text("Make images, characters, tilesets and animations with PixelLab").clicked() {
+            self.open_generate(None, None);
         }
         if let Some(d) = &self.dir {
             ui.label(RichText::new(d.display().to_string()).small().weak());
@@ -1173,6 +1225,7 @@ impl eframe::App for App {
             self.status = w;
         }
         self.import_dialog(&ctx);
+        self.generate_dialog(&ctx);
         self.unsaved_dialog(&ctx);
     }
 }

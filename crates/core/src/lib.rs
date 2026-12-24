@@ -4,6 +4,7 @@
 pub mod assets;
 pub mod autotile;
 pub mod color;
+pub mod generate;
 pub mod iso;
 pub mod lint;
 pub mod mapedit;

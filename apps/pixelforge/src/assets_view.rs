@@ -19,6 +19,8 @@ const CELL: f32 = 112.0;
 pub enum Action {
     Open(DocEntry),
     Status(String),
+    /// Open the Generate dialog, filled in from `request` (a variation), or to animate `animate`.
+    Generate { request: Option<pixelforge_core::generate::Request>, animate: Option<String> },
     /// Files were renamed or deleted: rescan, close `gone` if it's the open document, show `message`.
     Changed { gone: PathBuf, message: String },
 }
@@ -321,6 +323,14 @@ impl AssetsView {
             }
             if a.reference {
                 ui.label(RichText::new("reference: not exported").small().weak());
+            }
+            if let Some(r) = &a.generated
+                && ui.button("Regenerate…").on_hover_text("Open Generate with the same settings, to make a new version or a variation").clicked()
+            {
+                action = Some(Action::Generate { request: Some(r.clone()), animate: None });
+            }
+            if a.kind == AssetKind::Sprite && ui.button("Animate…").on_hover_text("Generate an animation from this sprite with PixelLab").clicked() {
+                action = Some(Action::Generate { request: None, animate: Some(a.name.clone()) });
             }
         });
         ui.separator();

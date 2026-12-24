@@ -1,6 +1,7 @@
 //! pixelforge from the command line. Grows into the batch exporter and the MCP server.
 
 mod assets;
+mod generate;
 mod pixelize;
 
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use pixelforge_core::workspace::{self, DocKind};
 use pixelforge_render::{Image, RenderOptions, composite, render_map};
 
 #[derive(Parser)]
-#[command(name = "pixelforge-cli", about = "List, render, export, pixelize and manage pixelforge assets")]
+#[command(name = "pixelforge-cli", about = "List, render, export, pixelize, generate and manage pixelforge assets")]
 struct Cli {
     /// Workspace folder (default: $PIXELFORGE_DIR or ./art)
     #[arg(long, global = true)]
@@ -53,6 +54,9 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         scale: usize,
     },
+    /// Generate art with PixelLab: image, character, tileset, animate; balance and log.
+    #[command(subcommand)]
+    Generate(generate::GenerateCmd),
     /// Manage assets: list, show, tag, check references, rename, delete.
     #[command(subcommand)]
     Assets(assets::AssetsCmd),
@@ -101,6 +105,7 @@ fn run(dir: &std::path::Path, command: Command) -> Result<(), Box<dyn std::error
         }
         Command::Pixelize(args) => pixelize::run(dir, *args)?,
         Command::Assets(cmd) => assets::run(dir, cmd)?,
+        Command::Generate(cmd) => generate::run(dir, cmd)?,
     }
     Ok(())
 }
