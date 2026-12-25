@@ -6,10 +6,10 @@ character hero anims=walk,idle: young farmer with a straw hat, rolled-up sleeves
 character baker anims=walk,idle: plump friendly baker with a white apron and a tall chef's hat
 character elder anims=walk,idle: kind old woman with grey hair in a bun, a green shawl and a walking cane
 
-# Animals: an image, then an animation of it
-image hen: plump white hen with a red comb
+# Animals: a creature image, then an animation of it. Scale is in character frames.
+creature hen scale=0.5: plump white hen with a red comb
 animate hen_peck from=hen tag=peck frames=8: pecks at the ground, then lifts its head
-image cat: sleepy ginger cat sitting
+creature cat scale=0.5: sleepy ginger cat sitting
 animate cat_idle from=cat tag=idle frames=8: slowly swishes its tail and blinks
 
 # Ground: grass with a pond, then a path and farm soil on the same grass
@@ -17,23 +17,23 @@ tileset village_ground terrain=water: short soft meadow grass / clear shallow po
 terrain village_ground path walkable: packed light brown dirt footpath
 terrain village_ground soil walkable: tilled dark brown farm soil
 
-# Buildings and props
-image cottage size=64: small cottage with a thatched roof, a round wooden door and flower boxes
-image well: stone water well with a little wooden roof and a bucket
-image fence: short wooden picket fence section
-image tree size=48: round leafy apple tree with a few red apples
-image bush: round green berry bush
-image barrel: oak barrel with iron hoops
-image crate: wooden crate full of carrots
-image stall size=48: market stall with a striped awning and baskets of vegetables
-image lamp size=32x48: iron street lamp post with a warm glowing lantern
-image sign: wooden signpost with a blank board
-image flowers: small cluster of pink and yellow wildflowers
+# Buildings and props (buildings default to 3 characters wide, props to 1)
+building cottage: small cottage with a thatched roof, a round wooden door and flower boxes
+building well scale=1.25: round stone water well with a little wooden roof and a hanging bucket
+prop fence scale=1x0.75: short straight wooden picket fence section seen from the front
+prop tree scale=1.5: round leafy apple tree with a few red apples
+prop bush: round green berry bush
+prop barrel scale=0.75: oak barrel with iron hoops
+prop crate scale=0.75: wooden crate full of carrots
+building stall scale=2: market stall with a striped awning and baskets of vegetables
+prop lamp scale=1x1.5: iron street lamp post with a warm glowing lantern
+prop sign: wooden signpost with a blank board
+prop flowers: small cluster of pink and yellow wildflowers
 
-# Items (16 px)
-image turnip size=16: white turnip with green leaves
-image apple size=16: shiny red apple
-image bread size=16: loaf of crusty bread
-image can size=16: small green watering can
-image seeds size=16: paper seed packet
-image coin size=16: gold coin
+# Items (half a character: 16 px)
+item turnip: white turnip with green leaves
+item apple: shiny red apple
+item bread: loaf of crusty bread
+item can: small green watering can
+item seeds: paper seed packet
+item coin: gold coin

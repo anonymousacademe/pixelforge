@@ -70,8 +70,18 @@ logged in `.pixelforge/generations.jsonl` (`pixelforge-cli generate log`). The A
   list.txt` shows the total cost, then makes the assets in order, tagged with the list's name and
   marked draft. Already-made assets are skipped, so a stopped run carries on where it left off.
   `terrain` lines add a path or farm soil to a tileset made earlier, on the same grass.
+- **Kinds and scale.** Kit lines say what each image is: `prop`, `building`, `item` or
+  `creature`. The style adds that kind's words (a single object, no ground, no background) and
+  sizes it in character frames (`creature hen scale=0.5`, `building cottage` is 3 characters
+  wide by default). Buildings use PixelLab's map objects, which draw them front-on instead of
+  as isometric dioramas. Styles can override each kind's words, view and default scale.
+- **Automatic checks.** Every generated image is checked for a background that should be
+  transparent, a subject cut off at the edges (or standing on its own patch of ground), and a
+  subject drawn much smaller than its canvas. Flagged assets are tagged `needs-fix` and listed
+  after a kit run; `generate kit list.txt --redo cat,cottage` makes them again (the old ones go
+  to the workspace's `.trash`), and `generate check` re-runs the checks for free.
 - `pixelforge-cli assets sheet --tag <kit> -o sheet.png` draws the whole set on one labelled
-  sheet for review. In the app, filter the Assets view by the kit's tag, then mark each asset
+  sheet for review, bottom-aligned, with a faded character next to every prop to compare sizes. In the app, filter the Assets view by the kit's tag, then mark each asset
   final or Regenerate it.
 - [docs/asset-contract.md](docs/asset-contract.md) lists the conventions game code can rely on
   (names, `walk_down`-style tags, feet pivots, terrains by name, collision as data), so a game's

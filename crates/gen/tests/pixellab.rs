@@ -147,6 +147,11 @@ impl Transport for Fake {
                 let jobs: Vec<String> = (0..dirs).map(|_| Fake::job(&mut st, 1.0, json!({}))).collect();
                 json!({"background_job_ids": jobs, "directions": body["directions"], "animation_group_id": "g1", "status": "processing"})
             }
+            "/map-objects" => {
+                let png = base64::engine::general_purpose::STANDARD.encode(figure(96, 96, 140));
+                let job = Fake::job(&mut st, 1.0, json!({"image": png, "status": "completed"}));
+                json!({"background_job_id": job, "object_id": "o1", "status": "queued"})
+            }
             "/animate-pixminimax" => {
                 let frames: Vec<Value> = (0..4).map(|i| b64(&figure(32, 32, 100 + i * 30))).collect();
                 let job = Fake::job(&mut st, 1.0, json!({"images": frames}));
@@ -175,7 +180,7 @@ fn quiet() -> impl FnMut(&str) {
 }
 
 fn image_req() -> Request {
-    Request::Image { prompt: "wooden chest".into(), width: 32, height: 32, view: "high top-down".into(), outline: "single color black outline".into(), detail: "medium detail".into(), transparent: true, seed: Some(7) }
+    Request::Image { prompt: "wooden chest".into(), width: 32, height: 32, view: "high top-down".into(), outline: "single color black outline".into(), detail: "medium detail".into(), transparent: true, role: None, seed: Some(7) }
 }
 
 #[test]
@@ -340,5 +345,22 @@ fn style_words_palette_and_a_second_terrain() {
     let left = fake.0.lock().unwrap().generations;
     assert!(run(&provider(&fake), &ws, "ground", &path, &mut quiet()).is_err());
     assert_eq!(fake.0.lock().unwrap().generations, left);
+    std::fs::remove_dir_all(&ws).unwrap();
+}
+
+#[test]
+fn buildings_are_map_objects() {
+    let ws = workspace("building");
+    let fake = Fake::new(10.0);
+    let style = generate::style::Style { character: 32, ..Default::default() };
+    let e = generate::kit::parse("building cottage: thatched cottage", &style).unwrap();
+    let r = run(&provider(&fake), &ws, "cottage", &e[0].request, &mut quiet()).unwrap();
+    assert!(r.checks.is_empty(), "{:?}", r.checks);
+    let (path, body) = fake.0.lock().unwrap().posts[0].clone();
+    assert_eq!(path, "/map-objects");
+    assert_eq!(body["image_size"]["width"], 96);
+    assert_eq!(body["outline"], "single color outline", "map objects have no black outline option");
+    let s = Sprite::load(&ws.join("cottage.json")).unwrap();
+    assert_eq!(Provenance::of(&s).unwrap().ids["object"], "o1");
     std::fs::remove_dir_all(&ws).unwrap();
 }

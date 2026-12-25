@@ -4,14 +4,20 @@
 //! ```text
 //! # comments and blank lines are ignored
 //! character hero anims=walk,idle: young farmer in a straw hat and blue overalls
-//! image barrel size=24: small oak barrel with iron hoops
+//! prop barrel scale=0.75: small oak barrel with iron hoops
+//! building cottage: small cottage with a thatched roof
 //! tileset ground terrain=water: short meadow grass / clear pond water
 //! terrain ground path walkable: packed dirt footpath
 //! animate hen_peck from=hen tag=peck frames=8: pecks at the ground twice
 //! ```
 //!
 //! `kind name [options]: description`. Options are `key=value` or single words:
-//! - image: `size=32` or `size=48x32` (default: the style's image size), `opaque`
+//! - prop, building, item, creature: an image of that kind. The style adds the kind's words
+//!   ("a single isolated object, no ground", ...) and sizes it by `scale=`, in character frames:
+//!   `scale=0.5` is half a character, `scale=3x2.5` a building three wide. Defaults: prop 1,
+//!   building 3, item 0.5, creature 0.75. `size=` sets pixels instead.
+//! - image: any image, sized by `size=32` or `size=48x32` (default: the style's image size),
+//!   `opaque` keeps a background
 //! - character: `size=32`, `dirs=4|8`, `anims=walk,idle,run,...` (default walk,idle),
 //!   `frames=8`, `nomirror`
 //! - tileset: `terrain=name` (required); the description is `base / painted`; `walkable` (the
@@ -67,9 +73,22 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
         let num = |k: &str, d: u32| -> Result<u32> { opts.get(k).map_or(Ok(d), |v| v.parse().map_err(|_| err(format!("{k} must be a number")))) };
         let seed = opts.get("seed").and_then(|s| s.parse().ok());
         let request = match kind.as_str() {
-            "image" => {
+            "image" | "prop" | "building" | "item" | "creature" => {
+                let role = (kind != "image").then(|| kind.clone());
+                let r = role.as_deref().and_then(|n| style.role(n));
+                let scale = match opts.get("scale") {
+                    None => r.as_ref().map(|r| (r.scale, r.scale)),
+                    Some(v) => {
+                        let f = |t: &str| t.parse::<f64>().ok().filter(|x| *x > 0.0).ok_or_else(|| err(format!("bad scale {v:?}: a number like 0.5, or WxH like 1x1.5")));
+                        Some(match v.split_once(['x', 'X']) {
+                            Some((a, b)) => (f(a)?, f(b)?),
+                            None => (f(v)?, f(v)?),
+                        })
+                    }
+                };
+                let view = r.as_ref().map(|r| r.view.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| style.view.clone());
                 let (width, height) = match opts.get("size") {
-                    None => (style.image, style.image),
+                    None => scale.map_or((style.image, style.image), |sc| style.size_for(sc)),
                     Some(s) => match s.split_once(['x', 'X']) {
                         Some((w, h)) => (w.parse().map_err(|_| err("bad size".into()))?, h.parse().map_err(|_| err("bad size".into()))?),
                         None => {
@@ -78,7 +97,7 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                         }
                     },
                 };
-                Request::Image { prompt: desc, width, height, view: style.view.clone(), outline: style.outline.clone(), detail: style.detail.clone(), transparent: !flag("opaque"), seed }
+                Request::Image { prompt: desc, width, height, view, outline: style.outline.clone(), detail: style.detail.clone(), transparent: !flag("opaque"), role, seed }
             }
             "character" => {
                 let anims = opts.get("anims").map_or("walk,idle", String::as_str);
@@ -122,7 +141,7 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                 let sprite = opts.get("from").cloned().ok_or_else(|| err("say which sprite to animate with from=...".into()))?;
                 Request::Animate { sprite, frame: num("frame", 0)? as usize, motion: desc, tag: opts.get("tag").cloned().unwrap_or_else(|| "idle".into()), frames: num("frames", 8)?, seed }
             }
-            k => return Err(err(format!("unknown kind {k:?}: use image, character, tileset, terrain or animate"))),
+            k => return Err(err(format!("unknown kind {k:?}: use character, prop, building, item, creature, image, tileset, terrain or animate"))),
         };
         crate::assets::check_name(&name).map_err(|e| err(e.to_string()))?;
         request.validate().map_err(|e| err(e.to_string()))?;
@@ -155,6 +174,30 @@ mod tests {
         assert_eq!(e[5].name, "ground");
         assert!(matches!(&e[6].request, Request::Animate { sprite, tag, frames: 4, .. } if sprite == "hen" && tag == "peck"));
         assert_eq!(e[6].line, 9);
+    }
+
+    #[test]
+    fn roles_size_and_word_images() {
+        let style = Style { character: 32, ..Style::default() };
+        let e = parse("creature hen scale=0.5: white hen\nbuilding cottage: thatched cottage\nprop lamp scale=0.75x1.5: lamp post\nitem coin: gold coin\nprop crate size=24: crate", &style).unwrap();
+        let size = |i: usize| match &e[i].request {
+            Request::Image { width, height, .. } => (*width, *height),
+            _ => unreachable!(),
+        };
+        assert_eq!(size(0), (16, 16));
+        assert_eq!(size(1), (96, 96), "buildings default to 3 characters");
+        assert_eq!(size(2), (32, 48), "a side under 32 grows to 32 when the other is bigger");
+        assert_eq!(size(3), (16, 16));
+        assert_eq!(size(4), (24, 24));
+        assert!(matches!(&e[1].request, Request::Image { role: Some(r), view, .. } if r == "building" && view == "high top-down"));
+        let sent = style.apply(&e[0].request);
+        assert!(matches!(&sent, Request::Image { prompt, .. } if prompt.starts_with("white hen, a single animal")), "{sent:?}");
+        // A style can override a role.
+        let mut custom = style.clone();
+        custom.roles.insert("prop".into(), crate::generate::style::Role { words: "tiny".into(), view: String::new(), scale: 2.0 });
+        let e = parse("prop rock: rock", &custom).unwrap();
+        assert!(matches!(&e[0].request, Request::Image { width: 64, .. }));
+        assert!(matches!(custom.apply(&e[0].request), Request::Image { prompt, .. } if prompt == "rock, tiny"));
     }
 
     #[test]

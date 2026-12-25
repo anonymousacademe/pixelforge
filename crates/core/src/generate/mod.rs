@@ -7,6 +7,7 @@
 //! regenerated later. Spending is logged per workspace in `.pixelforge/generations.jsonl`.
 
 pub mod convert;
+pub mod check;
 pub mod kit;
 pub mod style;
 
@@ -59,6 +60,10 @@ pub enum Request {
         detail: String,
         #[serde(default = "yes")]
         transparent: bool,
+        /// What kind of thing it is (prop, building, item, creature): the style adds that role's
+        /// words when it is sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
         #[serde(default)]
         seed: Option<u64>,
     },
@@ -256,6 +261,9 @@ pub struct Provenance {
     /// The workspace style it was made under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// What the automatic checks found wrong with it (see `check`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
     /// Terrains added to this tileset later, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<Provenance>,
@@ -394,7 +402,7 @@ mod tests {
         assert_eq!(character(4, &["walking", "idle breathing"], true).estimate(), 2.0 + 2.0 * 3.0);
         assert_eq!(character(4, &["walking"], false).estimate(), 2.0 + 4.0);
         assert_eq!(character(8, &["walking"], true).estimate(), 2.0 + 5.0);
-        let img = Request::Image { prompt: "chest".into(), width: 32, height: 32, view: VIEWS[1].into(), outline: OUTLINES[0].into(), detail: DETAILS[1].into(), transparent: true, seed: None };
+        let img = Request::Image { prompt: "chest".into(), width: 32, height: 32, view: VIEWS[1].into(), outline: OUTLINES[0].into(), detail: DETAILS[1].into(), transparent: true, role: None, seed: None };
         assert_eq!(img.estimate(), 1.0);
         assert!(img.validate().is_ok());
         assert_eq!(animation_cost(16), 2.0);

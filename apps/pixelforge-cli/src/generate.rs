@@ -40,6 +40,9 @@ pub enum GenerateCmd {
     Log,
     /// Set the confirm limit: runs estimated above it need --yes (the app asks).
     Limit { generations: f64 },
+    /// Run the automatic checks again on generated sprites (all, or the ones named) and tag the
+    /// flagged ones `needs-fix` (the tag is removed from ones that now pass). Free.
+    Check { names: Vec<String> },
     /// Show the workspace style (.pixelforge/style.json): words added to every description,
     /// the palette results are locked to, and the default view, outline, detail and sizes.
     Style,
@@ -57,6 +60,9 @@ pub enum GenerateCmd {
         /// Tag for the results (default: the list's file name).
         #[arg(long)]
         tag: Option<String>,
+        /// Make these again (comma-separated names): the old ones go to the workspace's .trash.
+        #[arg(long, value_delimiter = ',')]
+        redo: Vec<String>,
     },
     /// One still image: a prop, item or creature.
     Image {
@@ -168,10 +174,34 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
             }
             return Ok(());
         }
-        GenerateCmd::Kit { file, estimate, yes, tag } => return kit(dir, &file, estimate, yes, tag),
+        GenerateCmd::Check { names } => {
+            let (mut n, mut bad) = (0, 0);
+            for d in pixelforge_core::workspace::scan(dir) {
+                if d.kind != pixelforge_core::workspace::DocKind::Sprite || !(names.is_empty() || names.contains(&d.name)) {
+                    continue;
+                }
+                let Ok(mut sp) = pixelforge_core::Sprite::load(&d.path) else { continue };
+                let Some(mut p) = generate::Provenance::of(&sp) else { continue };
+                n += 1;
+                p.checks = generate::check::check(&sp, &p.request);
+                sp.extra.insert(generate::KEY.into(), serde_json::to_value(&p)?);
+                let mut meta = pixelforge_core::assets::Meta::of(&sp.extra);
+                meta.tags.retain(|t| t != generate::check::FLAG);
+                if !p.checks.is_empty() {
+                    meta.add_tag(generate::check::FLAG);
+                    bad += 1;
+                    println!("{}: {}", d.name, p.checks.join("; "));
+                }
+                meta.store(&mut sp.extra);
+                sp.save(&d.path)?;
+            }
+            println!("Checked {n} generated sprites: {bad} flagged");
+            return Ok(());
+        }
+        GenerateCmd::Kit { file, estimate, yes, tag, redo } => return kit(dir, &file, estimate, yes, tag, &redo),
         GenerateCmd::Image { prompt, size: sz, opaque, look, common } => {
             let (width, height) = size(&sz)?;
-            (Request::Image { prompt, width, height, view: look.view, outline: look.outline, detail: look.detail, transparent: !opaque, seed: common.seed }, common)
+            (Request::Image { prompt, width, height, view: look.view, outline: look.outline, detail: look.detail, transparent: !opaque, role: None, seed: common.seed }, common)
         }
         GenerateCmd::Character { prompt, size, directions, animations, frames, no_mirror, look, common } => (
             Request::Character { prompt, size, view: look.view, outline: look.outline, detail: look.detail, directions, animations, frames, mirror_east: !no_mirror, seed: common.seed },
@@ -202,6 +232,9 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
         r.used.map_or("?".into(), |u| u.to_string()),
         r.left.map_or("?".into(), |l| format!("{:.0}", l.floor()))
     );
+    for c in &r.checks {
+        println!("Check: {c}");
+    }
     Ok(())
 }
 
@@ -225,7 +258,7 @@ fn done(dir: &Path, e: &generate::kit::Entry) -> bool {
     }
 }
 
-fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<String>, redo: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let style = generate::style::Style::load(dir)?;
     if style.is_none() {
         eprintln!("No style in this workspace ({}); using defaults", generate::style::Style::path(dir).display());
@@ -234,7 +267,14 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
     let text = std::fs::read_to_string(file)?;
     let entries = generate::kit::parse(&text, &st)?;
     let tag = tag.unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().replace([' ', '.'], "_")).unwrap_or_default());
-    let todo: Vec<_> = entries.iter().filter(|e| !done(dir, e)).collect();
+    for name in redo {
+        let Some(e) = entries.iter().find(|e| &e.name == name) else { return Err(format!("{name} isn't in {}", file.display()).into()) };
+        if matches!(e.request, Request::Tileset { .. }) {
+            return Err(format!("{name} is a tileset: delete it with `assets delete` to make it again").into());
+        }
+    }
+    let redoing = |e: &&generate::kit::Entry| redo.contains(&e.name);
+    let todo: Vec<_> = entries.iter().filter(|e| redoing(e) || !done(dir, e)).collect();
     let total: f64 = todo.iter().map(|e| e.request.estimate()).sum();
     for e in &entries {
         let mark = if todo.contains(&e) { format!("~{:>2}", e.request.estimate()) } else { "done".into() };
@@ -249,7 +289,13 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
         return Err(format!("that's more than {} generations: add --yes to go ahead", settings.confirm_over).into());
     }
     let provider = PixelLab::connect()?;
-    let (mut spent, mut made) = (0.0, 0);
+    for name in redo {
+        if pixelforge_core::workspace::sprite_path(dir, name).exists() {
+            let to = pixelforge_core::assets::delete(dir, pixelforge_core::assets::AssetKind::Sprite, name, true)?;
+            println!("Moved the old {name} to {}", to.display());
+        }
+    }
+    let (mut spent, mut made, mut flagged) = (0.0, 0, Vec::new());
     for e in todo {
         println!("{} {} ({}):", e.request.mode(), e.name, e.request.summary());
         match pixelforge_gen::run(&provider, dir, &e.name, &e.request, &mut printer()) {
@@ -264,6 +310,12 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
                     }
                 });
                 println!("  saved ({} used, {} left)", r.used.map_or("?".into(), |u| u.to_string()), r.left.map_or("?".into(), |l| format!("{:.0}", l.floor())));
+                for c in &r.checks {
+                    println!("  check: {c}");
+                }
+                if !r.checks.is_empty() {
+                    flagged.push(e.name.clone());
+                }
             }
             Err(err) => {
                 println!("Stopped at line {} ({err}). {made} made, {spent} generations used; run again to continue.", e.line);
@@ -272,5 +324,8 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
         }
     }
     println!("Done: {made} made, {spent} generations used");
+    if !flagged.is_empty() {
+        println!("Flagged {} (tagged {}): {}. Look at them, then --redo the bad ones.", flagged.len(), generate::check::FLAG, flagged.join(", "));
+    }
     Ok(())
 }

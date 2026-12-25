@@ -88,7 +88,25 @@ impl PixelLab {
     }
 
     fn image(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Image { prompt, width, height, view, outline, detail, transparent, seed } = req else { unreachable!() };
+        let Request::Image { prompt, width, height, view, outline, detail, transparent, seed, role } = req else { unreachable!() };
+        // Buildings come out as isometric dioramas from the image model; PixelLab's map objects
+        // draw them front-on, roof and front wall showing, standing on nothing.
+        if role.as_deref() == Some("building") && *transparent && *width >= 32 && *height >= 32 {
+            let mut body = json!({
+                "description": prompt, "image_size": {"width": width, "height": height}, "view": view,
+                "outline": if outline.contains("black") { "single color outline" } else { outline.as_str() },
+                "detail": if detail == "highly detailed" { "high detail" } else { detail.as_str() },
+            });
+            if let Some(s) = seed {
+                body["seed"] = json!(s);
+            }
+            progress.say("Making the building");
+            let r = self.t.post("/map-objects", &body)?;
+            let job = r["background_job_id"].as_str().ok_or_else(|| Error::Failed("PixelLab started no job".into()))?.to_string();
+            let done = self.wait(std::slice::from_ref(&job), "building", progress)?;
+            let img = self.image_of(&done[0]["last_response"]["image"])?;
+            return Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: json!({"object": r["object_id"], "job": job}) });
+        }
         let mut body = json!({
             "description": prompt, "image_size": {"width": width, "height": height},
             "view": view, "outline": outline, "detail": detail, "no_background": transparent,

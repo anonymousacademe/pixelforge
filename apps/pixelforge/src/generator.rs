@@ -63,6 +63,8 @@ pub struct Generate {
     pub outline: String,
     pub detail: String,
     pub transparent: bool,
+    /// What kind of image (prop, building, item, creature; "" for none): the style adds its words.
+    pub role: String,
     pub char_size: u32,
     pub directions: u8,
     pub animations: Vec<bool>,
@@ -115,6 +117,7 @@ impl Generate {
             outline: st.outline.clone(),
             detail: st.detail.clone(),
             transparent: true,
+            role: String::new(),
             char_size: st.character,
             directions: 4,
             animations: CHARACTER_ANIMATIONS.iter().map(|(a, _)| *a == "walking" || *a == "idle breathing").collect(),
@@ -159,8 +162,9 @@ impl Generate {
     /// Fill the form from an earlier request (Regenerate / make a variation).
     pub fn load(&mut self, r: &Request) {
         match r.clone() {
-            Request::Image { prompt, width, height, view, outline, detail, transparent, .. } => {
+            Request::Image { prompt, width, height, view, outline, detail, transparent, role, .. } => {
                 (self.mode, self.prompt, self.width, self.height, self.view, self.outline, self.detail, self.transparent) = (Mode::Image, prompt, width, height, view, outline, detail, transparent);
+                self.role = role.unwrap_or_default();
             }
             Request::Character { prompt, size, view, outline, detail, directions, animations, frames, mirror_east, .. } => {
                 (self.mode, self.prompt, self.char_size, self.view, self.outline, self.detail, self.directions, self.frames, self.mirror_east) = (Mode::Character, prompt, size, view, outline, detail, directions, frames, mirror_east);
@@ -187,6 +191,7 @@ impl Generate {
                 outline: self.outline.clone(),
                 detail: self.detail.clone(),
                 transparent: self.transparent,
+                role: (!self.role.is_empty()).then(|| self.role.clone()),
                 seed,
             },
             Mode::Character => Request::Character {
@@ -289,7 +294,8 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
             Ok(rep) => {
                 let used = rep.used.map_or("?".to_string(), |u| format!("{u}"));
                 let left = rep.left.map_or(String::new(), |l| format!(", {} left", l.floor()));
-                out = Some(Outcome::Made { name: rep.name.clone(), message: format!("Generated {} ({used} generations used{left})", rep.path.display()) });
+                let checks = if rep.checks.is_empty() { String::new() } else { format!(". Check it: {}", rep.checks.join("; ")) };
+                out = Some(Outcome::Made { name: rep.name.clone(), message: format!("Generated {} ({used} generations used{left}){checks}", rep.path.display()) });
             }
             Err(e) => g.error = Some(e),
         }
@@ -321,6 +327,24 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
                         ui.add(egui::TextEdit::multiline(&mut g.prompt).desired_rows(2).desired_width(300.0).hint_text(if g.mode == Mode::Image { "small wooden chest with iron bands" } else { "young knight in silver armour, red cape" }));
                         ui.end_row();
                         if g.mode == Mode::Image {
+                            ui.label("Kind");
+                            let before = g.role.clone();
+                            egui::ComboBox::from_id_salt("gen-role").selected_text(if g.role.is_empty() { "any image" } else { g.role.as_str() }).width(190.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut g.role, String::new(), "any image");
+                                for r in pixelforge_core::generate::style::ROLES {
+                                    ui.selectable_value(&mut g.role, r.to_string(), r);
+                                }
+                            })
+                            .response
+                            .on_hover_text("A prop, building, item or creature: sized against a character and described so it comes out on its own, with no ground or background");
+                            if g.role != before {
+                                let st = g.style.clone().unwrap_or_default();
+                                if let Some(r) = st.role(&g.role) {
+                                    (g.width, g.height) = st.size_for((r.scale, r.scale));
+                                    g.view = if r.view.is_empty() { st.view.clone() } else { r.view };
+                                }
+                            }
+                            ui.end_row();
                             ui.label("Size (px)");
                             ui.horizontal(|ui| {
                                 ui.add(egui::DragValue::new(&mut g.width).range(16..=512).speed(4));

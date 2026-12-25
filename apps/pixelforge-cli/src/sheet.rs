@@ -163,7 +163,38 @@ pub fn render(dir: &Path, assets: &[&Asset], scale: usize, out: &Path) -> Result
     let (bg, card, ink) = ([236, 228, 212, 255], [214, 204, 186, 255], [60, 44, 36, 255]);
     let pad = 4 * scale;
     let label = 5 * scale + 2 * scale;
-    let rows: Vec<(String, Vec<Image>)> = assets.iter().map(|a| (a.name.clone(), pictures(dir, a))).collect();
+    // A character to stand next to every prop, faded, so sizes can be compared.
+    let is_character = |s: &Sprite| s.tags.iter().any(|t| t.name.ends_with("_down"));
+    let sprites: Vec<Option<Sprite>> = assets.iter().map(|a| workspace::load_sprite(dir, &a.name).ok()).collect();
+    let reference = sprites
+        .iter()
+        .flatten()
+        .filter(|s| is_character(s))
+        .min_by_key(|s| s.name != "hero")
+        .map(|s| {
+            let mut img = composite(s, 0, None);
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let c = img.pixel(x, y);
+                    if c[3] >= 128 {
+                        img.put(x, y, [((c[0] as u16 + 2 * card[0] as u16) / 3) as u8, ((c[1] as u16 + 2 * card[1] as u16) / 3) as u8, ((c[2] as u16 + 2 * card[2] as u16) / 3) as u8, 255]);
+                    }
+                }
+            }
+            img
+        });
+    let rows: Vec<(String, Vec<Image>)> = assets
+        .iter()
+        .zip(&sprites)
+        .map(|(a, s)| {
+            let mut pics = pictures(dir, a);
+            let prop = s.as_ref().is_some_and(|s| s.tile_size.is_none() && !is_character(s));
+            if let (true, Some(r)) = (prop, &reference) {
+                pics.insert(0, r.clone());
+            }
+            (a.name.clone(), pics)
+        })
+        .collect();
     let width = rows.iter().map(|(n, p)| (p.iter().map(|i| i.width * scale + pad).sum::<usize>() + pad).max(n.len() * 4 * scale + 2 * pad)).max().unwrap_or(100);
     let height = rows.iter().map(|(_, p)| label + p.iter().map(|i| i.height).max().unwrap_or(0) * scale + 2 * pad).sum::<usize>() + pad;
     let mut img = Image::new(width, height);
@@ -175,8 +206,10 @@ pub fn render(dir: &Path, assets: &[&Asset], scale: usize, out: &Path) -> Result
         let mut x = pad;
         let h = pics.iter().map(|i| i.height).max().unwrap_or(0);
         for p in pics {
-            fill(&mut img, x - scale, y - scale, p.width * scale + 2 * scale, p.height * scale + 2 * scale, card);
-            blit(&mut img, p, x, y, scale);
+            // Bottom-aligned, so things that stand on the ground compare by height.
+            let top = y + (h - p.height) * scale;
+            fill(&mut img, x - scale, top - scale, p.width * scale + 2 * scale, p.height * scale + 2 * scale, card);
+            blit(&mut img, p, x, top, scale);
             x += p.width * scale + pad;
         }
         y += h * scale + 2 * pad;

@@ -194,6 +194,8 @@ pub struct Report {
     pub estimate: f64,
     pub used: Option<f64>,
     pub left: Option<f64>,
+    /// What the automatic checks found (the asset is then tagged `needs-fix`).
+    pub checks: Vec<String>,
 }
 
 /// Generate `req` into the workspace as sprite `name`: the whole job, logged in the workspace's
@@ -259,7 +261,8 @@ pub fn run(provider: &dyn Provider, workspace_dir: &Path, name: &str, req: &Requ
     match result {
         Ok(mut g) => {
             g.sprite.name = name.to_string();
-            let p = Provenance { provider: provider.id().into(), request: req.clone(), ids: g.ids, used, time: entry.time, style: style.as_ref().map(|s| s.name.clone()).filter(|n| !n.is_empty()), added: Vec::new() };
+            let p = Provenance { provider: provider.id().into(), request: req.clone(), ids: g.ids, used, time: entry.time, style: style.as_ref().map(|s| s.name.clone()).filter(|n| !n.is_empty()), checks: generate::check::check(&g.sprite, req), added: Vec::new() };
+            let checks = p.checks.clone();
             // A terrain added to a tileset is recorded on the tileset's own provenance.
             let p = match source.as_ref().filter(|_| adding.is_some()).and_then(Provenance::of) {
                 Some(mut first) => {
@@ -269,9 +272,14 @@ pub fn run(provider: &dyn Provider, workspace_dir: &Path, name: &str, req: &Requ
                 None => p,
             };
             generate::stamp(&mut g.sprite, &p);
+            if !checks.is_empty() {
+                let mut meta = pixelforge_core::assets::Meta::of(&g.sprite.extra);
+                meta.add_tag(generate::check::FLAG);
+                meta.store(&mut g.sprite.extra);
+            }
             g.sprite.save(&path)?;
             generate::log(workspace_dir, &entry)?;
-            Ok(Report { path, name: name.into(), estimate, used, left })
+            Ok(Report { path, name: name.into(), estimate, used, left, checks })
         }
         Err(e) => {
             entry.error = Some(e.to_string());
