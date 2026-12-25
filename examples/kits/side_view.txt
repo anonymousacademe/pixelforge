@@ -1,0 +1,47 @@
+# Side-view style kit: the third of three style tests for the PixelForge asset pathway.
+# An original platformer set in overgrown forest ruins.
+# Format: kind name [options]: description   (see `pixelforge-cli generate kit --help`)
+
+# Characters face left and right only (dirs=2); the right-facing clips are mirrored.
+character hero dirs=2 anims=walk,run,idle: small young explorer with a green hood, a brown satchel and boots
+animate hero_jump from=hero pose=idle_right tag=jump frames=8: crouches, jumps up high and lands
+character goblin dirs=2 anims=walk,idle: small grumpy forest goblin with big ears, a leaf tunic and a wooden club
+character merchant dirs=2 anims=idle: kind old man with a long white beard, a brown travelling coat and a walking stick, a small pack on his back
+
+# Creatures: a creature image, then an animation of it.
+creature beetle scale=0.75: round blue shelled beetle seen from the side
+animate beetle_crawl from=beetle tag=crawl frames=8: crawls forward on its little legs
+creature bird scale=0.5: small round red forest bird
+animate bird_fly from=bird tag=fly frames=8: flaps its wings, flying in place
+
+# Ground: platforms over transparent sky
+platform ground: mossy grey stone bricks / short green grass
+platform planks terrain=wood: wooden planks held together with rope
+
+# Large pieces, seen from the side
+building hut scale=2.5: small wooden forest hut on short stilts with a mossy roof and a round door
+building tower scale=2x3: crumbling ruined stone tower overgrown with vines
+
+# Props (1 character unless scaled)
+prop tree scale=1.5x2.5: tall leafy forest tree with a thick trunk
+prop bush scale=1x0.75 flash style=rock,barrel: low wide round leafy green bush with no trunk, just a mound of leaves
+prop rock scale=0.75: mossy grey boulder
+prop crate scale=0.75: wooden crate
+prop barrel scale=0.75: wooden barrel with iron hoops
+prop sign scale=0.75 pro style=chest,barrel,crate: wooden signpost with a blank rectangular board on one post
+prop lantern scale=0.5x1.25: wooden post with a hanging glowing lantern
+prop mushroom scale=0.5: big red mushroom with white spots
+prop chest scale=0.75: closed wooden treasure chest with gold trim
+prop spikes scale=1x0.5: row of sharp metal floor spikes
+prop flag scale=0.75x1.25: checkpoint flag on a wooden pole
+
+# Items (half a character: 16 px)
+item coin: shiny gold coin
+item gem: green crystal gem
+item heart: red heart
+item key: small gold key
+item potion: small round blue potion bottle
+item feather: white feather
+
+# The same ground from PixelLab's pro model, copying the look of the best assets, to compare.
+platform ground_pro pro style=hero,tower,tree,chest: mossy grey stone bricks / short green grass

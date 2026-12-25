@@ -1,0 +1,19 @@
+{
+  "name": "forest ruins",
+  "description": "side-scrolling platformer pixel art, lush and bright, soft shading, clean readable shapes",
+  "palette": [
+    "#1b1a24", "#2e2c3b", "#46445a", "#6a6880", "#9896ac", "#c8c6d4", "#f4f2f8",
+    "#1e3a2c", "#2c5a3a", "#3f7f45", "#62a34f", "#93c65c", "#c9e27a",
+    "#3b2a22", "#5c3f2c", "#835a39", "#ab7a4b", "#d4a46c", "#f0d2a0",
+    "#203c5c", "#2f6290", "#4b8fc0", "#86c1e0", "#c4e6f2",
+    "#6b1f2a", "#a8323a", "#e0554a", "#f39a6b",
+    "#c78a1e", "#f2c039", "#fbe87a",
+    "#6a3a8a"
+  ],
+  "view": "side",
+  "outline": "single color outline",
+  "detail": "medium detail",
+  "tile": 16,
+  "character": 32,
+  "image": 32
+}
