@@ -40,6 +40,24 @@ pub enum GenerateCmd {
     Log,
     /// Set the confirm limit: runs estimated above it need --yes (the app asks).
     Limit { generations: f64 },
+    /// Show the workspace style (.pixelforge/style.json): words added to every description,
+    /// the palette results are locked to, and the default view, outline, detail and sizes.
+    Style,
+    /// Generate every asset in a list (see the format in `pixelforge_core::generate::kit`), in
+    /// order, under the workspace style. Assets already made are skipped, so a stopped run picks
+    /// up where it left off. Results are tagged with the list's name.
+    Kit {
+        file: std::path::PathBuf,
+        /// Only print the plan and what it would cost.
+        #[arg(long)]
+        estimate: bool,
+        /// Run even if the whole list costs more than the confirm limit.
+        #[arg(long)]
+        yes: bool,
+        /// Tag for the results (default: the list's file name).
+        #[arg(long)]
+        tag: Option<String>,
+    },
     /// One still image: a prop, item or creature.
     Image {
         prompt: String,
@@ -143,6 +161,14 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
             println!("Runs estimated above {generations} generations now need --yes (the app asks)");
             return Ok(());
         }
+        GenerateCmd::Style => {
+            match generate::style::Style::load(dir)? {
+                None => println!("No style yet: write {} (see the README)", generate::style::Style::path(dir).display()),
+                Some(st) => println!("{}", serde_json::to_string_pretty(&st)?),
+            }
+            return Ok(());
+        }
+        GenerateCmd::Kit { file, estimate, yes, tag } => return kit(dir, &file, estimate, yes, tag),
         GenerateCmd::Image { prompt, size: sz, opaque, look, common } => {
             let (width, height) = size(&sz)?;
             (Request::Image { prompt, width, height, view: look.view, outline: look.outline, detail: look.detail, transparent: !opaque, seed: common.seed }, common)
@@ -152,7 +178,7 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
             common,
         ),
         GenerateCmd::Tileset { base, painted, terrain, tile, painted_walkable, base_solid, common } => (
-            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, seed: common.seed },
+            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, into: None, seed: common.seed },
             common,
         ),
         GenerateCmd::Animate { sprite, motion, tag, frames, frame, common } => (Request::Animate { sprite, frame, motion, tag, frames, seed: common.seed }, common),
@@ -169,20 +195,82 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
         return Err(format!("that's more than {} generations: add --yes to go ahead", settings.confirm_over).into());
     }
     let provider = PixelLab::connect()?;
-    let mut last = String::new();
-    let r = pixelforge_gen::run(&provider, dir, &name, &req, &mut |m: &str| {
-        // Job progress repeats with a growing timer; print each step once.
-        let step = m.split(" (").next().unwrap_or(m).to_string();
-        if step != last {
-            eprintln!("{m}");
-            last = step;
-        }
-    })?;
+    let r = pixelforge_gen::run(&provider, dir, &name, &req, &mut printer())?;
     println!(
         "Saved {} ({} generations used, {} left)",
         r.path.display(),
         r.used.map_or("?".into(), |u| u.to_string()),
         r.left.map_or("?".into(), |l| format!("{:.0}", l.floor()))
     );
+    Ok(())
+}
+
+/// Prints progress, each step once (job progress repeats with a growing timer).
+fn printer() -> impl FnMut(&str) {
+    let mut last = String::new();
+    move |m: &str| {
+        let step = m.split(" (").next().unwrap_or(m).to_string();
+        if step != last {
+            eprintln!("  {m}");
+            last = step;
+        }
+    }
+}
+
+/// Has this list entry been made already?
+fn done(dir: &Path, e: &generate::kit::Entry) -> bool {
+    match &e.request {
+        Request::Tileset { into: Some(t), terrain_name, .. } => pixelforge_core::workspace::load_sprite(dir, t).is_ok_and(|s| s.terrains.iter().any(|x| &x.name == terrain_name)),
+        _ => pixelforge_core::workspace::sprite_path(dir, &e.name).exists(),
+    }
+}
+
+fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let style = generate::style::Style::load(dir)?;
+    if style.is_none() {
+        eprintln!("No style in this workspace ({}); using defaults", generate::style::Style::path(dir).display());
+    }
+    let st = style.unwrap_or_default();
+    let text = std::fs::read_to_string(file)?;
+    let entries = generate::kit::parse(&text, &st)?;
+    let tag = tag.unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().replace([' ', '.'], "_")).unwrap_or_default());
+    let todo: Vec<_> = entries.iter().filter(|e| !done(dir, e)).collect();
+    let total: f64 = todo.iter().map(|e| e.request.estimate()).sum();
+    for e in &entries {
+        let mark = if todo.contains(&e) { format!("~{:>2}", e.request.estimate()) } else { "done".into() };
+        println!("{mark}  {:9} {:20} {}", e.request.mode(), e.name, e.request.summary());
+    }
+    println!("{} of {} to make, about {total} generations{}", todo.len(), entries.len(), if st.name.is_empty() { String::new() } else { format!(", style \"{}\"", st.name) });
+    if estimate_only || todo.is_empty() {
+        return Ok(());
+    }
+    let settings = Settings::load(dir);
+    if settings.needs_confirm(total) && !yes {
+        return Err(format!("that's more than {} generations: add --yes to go ahead", settings.confirm_over).into());
+    }
+    let provider = PixelLab::connect()?;
+    let (mut spent, mut made) = (0.0, 0);
+    for e in todo {
+        println!("{} {} ({}):", e.request.mode(), e.name, e.request.summary());
+        match pixelforge_gen::run(&provider, dir, &e.name, &e.request, &mut printer()) {
+            Ok(r) => {
+                spent += r.used.unwrap_or(0.0);
+                made += 1;
+                let kind = if matches!(e.request, Request::Tileset { .. }) { pixelforge_core::assets::AssetKind::Tileset } else { pixelforge_core::assets::AssetKind::Sprite };
+                let _ = pixelforge_core::assets::update_meta(dir, kind, &e.name, |m| {
+                    m.add_tag(&tag);
+                    if m.status.is_empty() {
+                        m.status = "draft".into();
+                    }
+                });
+                println!("  saved ({} used, {} left)", r.used.map_or("?".into(), |u| u.to_string()), r.left.map_or("?".into(), |l| format!("{:.0}", l.floor())));
+            }
+            Err(err) => {
+                println!("Stopped at line {} ({err}). {made} made, {spent} generations used; run again to continue.", e.line);
+                return Err(err.into());
+            }
+        }
+    }
+    println!("Done: {made} made, {spent} generations used");
     Ok(())
 }

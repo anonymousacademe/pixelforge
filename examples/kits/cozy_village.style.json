@@ -1,0 +1,19 @@
+{
+  "name": "cozy village",
+  "description": "cozy pixel art, warm soft colours, gentle shading",
+  "palette": [
+    "#2b1d1a", "#4a2f27", "#6e4532", "#9a6440", "#c48a55", "#e3b77a", "#f4dfb0", "#fff6e0",
+    "#2f4a32", "#3f6b3a", "#5a8f42", "#82b24f", "#b5d46a", "#dceba0",
+    "#2c4a6e", "#3f6e9a", "#5f9cc4", "#93c9e0",
+    "#7a2f35", "#b5483f", "#e07a5f", "#f2a88c", "#f7d1c4",
+    "#4b3a5e", "#7a5c8f", "#b08cc0",
+    "#d98e3a", "#f2c14e", "#fbe38a",
+    "#5e5a63", "#8e8a8c", "#c4bcb4"
+  ],
+  "view": "low top-down",
+  "outline": "single color outline",
+  "detail": "medium detail",
+  "tile": 16,
+  "character": 32,
+  "image": 32
+}

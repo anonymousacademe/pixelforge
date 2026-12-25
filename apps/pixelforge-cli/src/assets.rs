@@ -50,6 +50,19 @@ pub enum AssetsCmd {
     },
     /// Report broken references (missing sprites, maps, tilesets). Fails if there are any.
     Check,
+    /// A review sheet: every matching asset in one labelled PNG (characters' animations, sprites'
+    /// frames, tilesets' terrains painted as a small patch).
+    Sheet {
+        /// Words to match, like `list`.
+        #[arg(default_value = "")]
+        search: String,
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long, short)]
+        output: std::path::PathBuf,
+        #[arg(long, default_value_t = 3)]
+        scale: usize,
+    },
     /// Rename an asset and update every map that refers to it.
     Rename {
         old: String,
@@ -187,6 +200,18 @@ pub fn run(dir: &Path, cmd: AssetsCmd) -> Result<(), Box<dyn std::error::Error>>
                 return Err(format!("{} broken reference(s)", idx.problems.len()).into());
             }
             println!("No broken references in {} assets", idx.assets.len());
+        }
+        AssetsCmd::Sheet { search, tag, output, scale } => {
+            let pick: Vec<_> = idx
+                .assets
+                .iter()
+                .filter(|a| a.kind != assets::AssetKind::Map && a.matches(&search) && tag.as_ref().is_none_or(|t| a.meta.tags.iter().any(|x| x.eq_ignore_ascii_case(t))))
+                .collect();
+            if pick.is_empty() {
+                return Err("no assets match".into());
+            }
+            crate::sheet::render(dir, &pick, scale.max(1), &output)?;
+            println!("Wrote {} ({} assets)", output.display(), pick.len());
         }
         AssetsCmd::Rename { old, new, map } => {
             let kind = pick(&idx, &old, map)?.kind;

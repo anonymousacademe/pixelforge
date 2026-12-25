@@ -7,6 +7,8 @@
 //! regenerated later. Spending is logged per workspace in `.pixelforge/generations.jsonl`.
 
 pub mod convert;
+pub mod kit;
+pub mod style;
 
 use std::path::{Path, PathBuf};
 
@@ -95,6 +97,9 @@ pub enum Request {
         base_walkable: bool,
         #[serde(default)]
         painted_walkable: bool,
+        /// Add the terrain to this existing tileset, on its base, instead of making a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        into: Option<String>,
         #[serde(default)]
         seed: Option<u64>,
     },
@@ -156,6 +161,7 @@ impl Request {
     pub fn summary(&self) -> String {
         match self {
             Request::Image { prompt, .. } | Request::Character { prompt, .. } => prompt.clone(),
+            Request::Tileset { painted, into: Some(t), .. } => format!("{painted} added to {t}"),
             Request::Tileset { base, painted, .. } => format!("{painted} on {base}"),
             Request::Animate { sprite, motion, .. } => format!("{sprite}: {motion}"),
         }
@@ -207,8 +213,8 @@ impl Request {
                     return bad("animation frames: 4, 8, 12 or 16".into());
                 }
             }
-            Request::Tileset { base, painted, terrain_name, tile, .. } => {
-                if base.trim().is_empty() || painted.trim().is_empty() {
+            Request::Tileset { base, painted, terrain_name, tile, into, .. } => {
+                if (into.is_none() && base.trim().is_empty()) || painted.trim().is_empty() {
                     return bad("describe both terrains".into());
                 }
                 crate::assets::check_name(terrain_name)?;
@@ -247,6 +253,12 @@ pub struct Provenance {
     pub used: Option<f64>,
     /// Seconds since 1970.
     pub time: u64,
+    /// The workspace style it was made under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// Terrains added to this tileset later, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<Provenance>,
 }
 
 impl Provenance {

@@ -84,8 +84,8 @@ impl Http {
     }
 }
 
-impl Transport for Http {
-    fn get(&self, path_or_url: &str) -> Result<Vec<u8>> {
+impl Http {
+    fn get_once(&self, path_or_url: &str) -> Result<Vec<u8>> {
         let ours = !path_or_url.contains("://");
         let url = if ours { format!("{}{}", self.base, path_or_url) } else { path_or_url.to_string() };
         let mut req = self.agent.get(&url);
@@ -96,6 +96,24 @@ impl Transport for Http {
         let status = resp.status().as_u16();
         let body = resp.body_mut().with_config().limit(200 << 20).read_to_vec().map_err(|e| Error::Network(e.to_string()))?;
         self.check(status, body)
+    }
+}
+
+impl Transport for Http {
+    /// Downloads change nothing, so server errors and dropped connections are retried (a few
+    /// times, waiting longer each time). Posts are never retried: they can spend generations.
+    fn get(&self, path_or_url: &str) -> Result<Vec<u8>> {
+        let mut wait = Duration::from_secs(2);
+        for _ in 0..4 {
+            match self.get_once(path_or_url) {
+                Err(Error::Network(_)) | Err(Error::Http { status: 500.., .. }) => {
+                    std::thread::sleep(wait);
+                    wait *= 2;
+                }
+                r => return r,
+            }
+        }
+        self.get_once(path_or_url)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value> {
@@ -184,22 +202,51 @@ pub fn run(provider: &dyn Provider, workspace_dir: &Path, name: &str, req: &Requ
     req.validate()?;
     pixelforge_core::assets::check_name(name)?;
     let path = workspace::sprite_path(workspace_dir, name);
-    if path.exists() {
+    let adding = match req {
+        Request::Tileset { into: Some(t), .. } => Some(t.clone()),
+        _ => None,
+    };
+    if let Some(t) = &adding {
+        if t != name {
+            return Err(Error::Invalid(format!("adding a terrain saves into {t}, not {name}")));
+        }
+    } else if path.exists() {
         return Err(Error::Invalid(format!("{name} already exists; pick another name")));
     }
     let source = match req {
         Request::Animate { sprite, .. } => Some(workspace::load_sprite(workspace_dir, sprite)?),
+        Request::Tileset { into: Some(t), terrain_name, .. } => {
+            let s = workspace::load_sprite(workspace_dir, t)?;
+            if s.terrains.iter().any(|x| &x.name == terrain_name) {
+                return Err(Error::Invalid(format!("{t} already has a terrain called {terrain_name}")));
+            }
+            Some(s)
+        }
         _ => None,
     };
+    let style = generate::style::Style::load(workspace_dir)?;
     let settings = generate::Settings::load(workspace_dir);
-    let palette = if settings.use_project_palette { pixelforge_core::pixelize::presets::project_palette(workspace_dir).ok().flatten() } else { None };
+    let palette = match style.as_ref().map(|s| s.colors()).transpose()? {
+        Some(c) if !c.is_empty() => Some(c),
+        _ if settings.use_project_palette => pixelforge_core::pixelize::presets::project_palette(workspace_dir).ok().flatten(),
+        _ => None,
+    };
+    // An added terrain is described on the tileset's own base.
+    let mut full = req.clone();
+    if let (Request::Tileset { base, into: Some(_), .. }, Some(src)) = (&mut full, &source)
+        && base.trim().is_empty()
+        && let Some(Request::Tileset { base: first, .. }) = Provenance::of(src).map(|p| p.request)
+    {
+        *base = first;
+    }
+    let sent = style.as_ref().map_or_else(|| full.clone(), |s| s.apply(&full));
     progress.say("Checking the balance");
     let before = provider.balance()?;
     let estimate = req.estimate();
     if before.generations < estimate {
         return Err(Error::Invalid(format!("this needs about {estimate} generations and {} are left", before.generations.floor())));
     }
-    let result = provider.generate(req, name, source.as_ref(), palette.as_deref(), progress);
+    let result = provider.generate(&sent, name, source.as_ref(), palette.as_deref(), progress);
     // The balance can take a few seconds to catch up: if a finished run seems free, look again.
     let mut after = provider.balance().ok();
     if result.is_ok() && after.as_ref().is_some_and(|a| a.generations >= before.generations) {
@@ -212,7 +259,16 @@ pub fn run(provider: &dyn Provider, workspace_dir: &Path, name: &str, req: &Requ
     match result {
         Ok(mut g) => {
             g.sprite.name = name.to_string();
-            generate::stamp(&mut g.sprite, &Provenance { provider: provider.id().into(), request: req.clone(), ids: g.ids, used, time: entry.time });
+            let p = Provenance { provider: provider.id().into(), request: req.clone(), ids: g.ids, used, time: entry.time, style: style.as_ref().map(|s| s.name.clone()).filter(|n| !n.is_empty()), added: Vec::new() };
+            // A terrain added to a tileset is recorded on the tileset's own provenance.
+            let p = match source.as_ref().filter(|_| adding.is_some()).and_then(Provenance::of) {
+                Some(mut first) => {
+                    first.added.push(p);
+                    first
+                }
+                None => p,
+            };
+            generate::stamp(&mut g.sprite, &p);
             g.sprite.save(&path)?;
             generate::log(workspace_dir, &entry)?;
             Ok(Report { path, name: name.into(), estimate, used, left })

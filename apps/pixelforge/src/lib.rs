@@ -213,8 +213,8 @@ impl App {
 
     fn generate_dialog(&mut self, ctx: &egui::Context) {
         let (Some(dir), Some(g)) = (self.dir.clone(), &mut self.generate) else { return };
-        let names = generator::sprite_names(&self.docs);
-        match generator::show(ctx, g, &dir, &names) {
+        let (names, tilesets) = (generator::sprite_names(&self.docs), generator::tileset_names(&self.docs));
+        match generator::show(ctx, g, &dir, &names, &tilesets) {
             None => {}
             Some(generator::Outcome::Close) => self.generate = None,
             Some(generator::Outcome::Made { name, message }) => {

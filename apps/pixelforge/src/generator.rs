@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
+use pixelforge_core::generate::style::Style;
 use pixelforge_core::generate::{CHARACTER_ANIMATIONS, DETAILS, OUTLINES, Request, Settings, VIEWS};
 use pixelforge_gen::{Balance, PixelLab, Progress, Provider, Report};
 
@@ -73,6 +74,8 @@ pub struct Generate {
     pub tile: u32,
     pub painted_walkable: bool,
     pub base_solid: bool,
+    /// Add the terrain to this existing tileset ("" makes a new one).
+    pub into: String,
     pub sprite: String,
     pub motion: String,
     pub tag: String,
@@ -83,6 +86,8 @@ pub struct Generate {
     /// The user typed a name: stop suggesting one.
     pub name_set: bool,
     pub settings: Settings,
+    /// The workspace style: its words are added to descriptions and its palette locks results.
+    pub style: Option<Style>,
     pub balance: Option<Result<Balance, String>>,
     /// Waiting for "yes, spend it".
     pub confirm: bool,
@@ -99,16 +104,18 @@ pub struct Generate {
 impl Generate {
     pub fn new(dir: &Path, factory: ProviderFactory) -> Generate {
         let (tx, rx) = channel();
+        let style = Style::load(dir).ok().flatten();
+        let st = style.clone().unwrap_or_default();
         let g = Generate {
             mode: Mode::Image,
             prompt: String::new(),
-            width: 32,
-            height: 32,
-            view: VIEWS[1].into(),
-            outline: OUTLINES[0].into(),
-            detail: DETAILS[1].into(),
+            width: st.image,
+            height: st.image,
+            view: st.view.clone(),
+            outline: st.outline.clone(),
+            detail: st.detail.clone(),
             transparent: true,
-            char_size: 32,
+            char_size: st.character,
             directions: 4,
             animations: CHARACTER_ANIMATIONS.iter().map(|(a, _)| *a == "walking" || *a == "idle breathing").collect(),
             frames: 8,
@@ -116,9 +123,10 @@ impl Generate {
             base: String::new(),
             painted: String::new(),
             terrain_name: String::new(),
-            tile: 16,
+            tile: st.tile,
             painted_walkable: false,
             base_solid: false,
+            into: String::new(),
             sprite: String::new(),
             motion: String::new(),
             tag: "idle".into(),
@@ -128,6 +136,7 @@ impl Generate {
             name: String::new(),
             name_set: false,
             settings: Settings::load(dir),
+            style,
             balance: None,
             confirm: false,
             progress: None,
@@ -157,8 +166,9 @@ impl Generate {
                 (self.mode, self.prompt, self.char_size, self.view, self.outline, self.detail, self.directions, self.frames, self.mirror_east) = (Mode::Character, prompt, size, view, outline, detail, directions, frames, mirror_east);
                 self.animations = CHARACTER_ANIMATIONS.iter().map(|(a, _)| animations.iter().any(|x| x == a)).collect();
             }
-            Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, .. } => {
+            Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, .. } => {
                 (self.mode, self.base, self.painted, self.terrain_name, self.tile, self.base_solid, self.painted_walkable) = (Mode::Tileset, base, painted, terrain_name, tile, !base_walkable, painted_walkable);
+                self.into = into.unwrap_or_default();
             }
             Request::Animate { sprite, frame, motion, tag, frames, .. } => {
                 (self.mode, self.sprite, self.source_frame, self.motion, self.tag, self.anim_frames) = (Mode::Animate, sprite, frame, motion, tag, frames);
@@ -198,6 +208,7 @@ impl Generate {
                 tile: self.tile,
                 base_walkable: !self.base_solid,
                 painted_walkable: self.painted_walkable,
+                into: (!self.into.is_empty()).then(|| self.into.clone()),
                 seed,
             },
             Mode::Animate => Request::Animate {
@@ -270,7 +281,7 @@ fn num_combo<T: PartialEq + Copy + std::fmt::Display>(ui: &mut egui::Ui, id: &st
 }
 
 /// Draw the dialog. `sprites` lists the workspace's sprites (for Animate).
-pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String]) -> Option<Outcome> {
+pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String], tilesets: &[String]) -> Option<Outcome> {
     let now = ctx.input(|i| i.time);
     let mut out = None;
     if let Some(r) = g.poll() {
@@ -350,22 +361,36 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
                         ui.end_row();
                     }
                     Mode::Tileset => {
-                        ui.label("Base terrain");
-                        ui.add(egui::TextEdit::singleline(&mut g.base).desired_width(300.0).hint_text("short green meadow grass"));
+                        ui.label("Tileset");
+                        egui::ComboBox::from_id_salt("gen-into").selected_text(if g.into.is_empty() { "a new tileset" } else { g.into.as_str() }).width(190.0).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut g.into, String::new(), "a new tileset");
+                            for t in tilesets {
+                                ui.selectable_value(&mut g.into, t.clone(), format!("add to {t}"));
+                            }
+                        });
                         ui.end_row();
+                        if g.into.is_empty() {
+                            ui.label("Base terrain");
+                            ui.add(egui::TextEdit::singleline(&mut g.base).desired_width(300.0).hint_text("short green meadow grass"));
+                            ui.end_row();
+                        }
                         ui.label("Painted terrain");
                         ui.add(egui::TextEdit::singleline(&mut g.painted).desired_width(300.0).hint_text("clear blue pond water"));
                         ui.end_row();
                         ui.label("Its name");
                         ui.add(egui::TextEdit::singleline(&mut g.terrain_name).desired_width(140.0).hint_text("water"));
                         ui.end_row();
-                        ui.label("Tile size");
-                        num_combo(ui, "gen-tile", &mut g.tile, &[16, 24, 32]);
-                        ui.end_row();
+                        if g.into.is_empty() {
+                            ui.label("Tile size");
+                            num_combo(ui, "gen-tile", &mut g.tile, &[16, 24, 32]);
+                            ui.end_row();
+                        }
                         ui.label("Walking");
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut g.painted_walkable, "Painted terrain is walkable");
-                            ui.checkbox(&mut g.base_solid, "Base blocks");
+                            if g.into.is_empty() {
+                                ui.checkbox(&mut g.base_solid, "Base blocks");
+                            }
                         });
                         ui.end_row();
                     }
@@ -395,16 +420,25 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
                 ui.add(egui::TextEdit::singleline(&mut g.seed).desired_width(100.0).hint_text("random"));
                 ui.end_row();
                 let req = g.request();
-                if !g.name_set {
+                let adding = g.mode == Mode::Tileset && !g.into.is_empty();
+                if adding {
+                    g.name = g.into.clone();
+                } else if !g.name_set {
                     g.name = pixelforge_gen::suggest_name(dir, &req);
                 }
                 ui.label("Save as");
-                if ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(200.0)).changed() {
+                if ui.add_enabled(!adding, egui::TextEdit::singleline(&mut g.name).desired_width(200.0)).changed() {
                     g.name_set = true;
                 }
                 ui.end_row();
             });
         });
+        if let Some(st) = &g.style {
+            let words = if st.description.is_empty() { String::new() } else { format!(", adds \"{}\"", st.description) };
+            let pal = if st.palette.is_empty() { String::new() } else { format!(", {} colours", st.palette.len()) };
+            ui.label(RichText::new(format!("Style: {}{words}{pal}", if st.name.is_empty() { "this workspace" } else { &st.name })).small().weak())
+                .on_hover_text("From .pixelforge/style.json: its words are added to every description and results are locked to its palette");
+        }
         ui.separator();
         match &g.balance {
             None => {
@@ -420,7 +454,7 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
         let req = g.request();
         let est = req.estimate();
         let problem = req.validate().err().map(|e| e.to_string()).or_else(|| pixelforge_core::assets::check_name(g.name.trim()).err().map(|e| e.to_string())).or_else(|| {
-            pixelforge_core::workspace::sprite_path(dir, g.name.trim()).exists().then(|| format!("{} already exists", g.name.trim()))
+            (g.into.is_empty() || g.mode != Mode::Tileset).then_some(()).and_then(|_| pixelforge_core::workspace::sprite_path(dir, g.name.trim()).exists().then(|| format!("{} already exists", g.name.trim())))
         });
         if let Some(p) = &problem {
             ui.label(RichText::new(p).small().weak());
@@ -482,4 +516,9 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
 /// The workspace's sprite names, for the Animate picker.
 pub fn sprite_names(docs: &[pixelforge_core::workspace::DocEntry]) -> Vec<String> {
     docs.iter().filter(|d| d.kind == pixelforge_core::workspace::DocKind::Sprite && d.detail.is_empty()).map(|d| d.name.clone()).collect()
+}
+
+/// The workspace's tileset names, for adding a terrain to one.
+pub fn tileset_names(docs: &[pixelforge_core::workspace::DocEntry]) -> Vec<String> {
+    docs.iter().filter(|d| d.kind == pixelforge_core::workspace::DocKind::Sprite && d.detail == "tileset").map(|d| d.name.clone()).collect()
 }

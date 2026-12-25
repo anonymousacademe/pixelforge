@@ -3,6 +3,7 @@
 mod assets;
 mod generate;
 mod pixelize;
+mod sheet;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

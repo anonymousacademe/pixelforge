@@ -106,7 +106,7 @@ impl Transport for Fake {
                     json!({"id": format!("t{n}"), "name": "x", "image": b64(&png), "corners": corners})
                 })
                 .collect();
-            json!({"tileset": {"total_tiles": 16, "tile_size": {"width": 16, "height": 16}, "terrain_types": ["lower", "upper"], "tiles": tiles}, "metadata": {}})
+            json!({"tileset": {"total_tiles": 16, "tile_size": {"width": 16, "height": 16}, "terrain_types": ["lower", "upper"], "tiles": tiles}, "metadata": {"terrain_ids": {"lower": "painted-id", "upper": "grass-id"}}})
         } else if path.starts_with("/characters/") {
             let walk: Vec<Value> = ["south", "north", "west"]
                 .iter()
@@ -249,7 +249,7 @@ fn character_with_walk_and_mirrored_east() {
 fn tileset_becomes_a_terrain_with_collision() {
     let ws = workspace("tileset");
     let fake = Fake::new(10.0);
-    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, seed: None };
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
     run(&provider(&fake), &ws, "pond", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("pond.json")).unwrap();
     assert_eq!(s.tile_size, Some([16, 16]));
@@ -279,7 +279,7 @@ fn failures_are_logged_and_save_nothing() {
     let ws = workspace("fail");
     let fake = Fake::new(10.0);
     fake.0.lock().unwrap().fail_jobs = true;
-    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, seed: None };
+    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
     let e = run(&provider(&fake), &ws, "lava", &req, &mut quiet()).unwrap_err().to_string();
     assert!(e.contains("content filter"), "{e}");
     assert!(!ws.join("lava.json").exists());
@@ -299,4 +299,46 @@ fn suggested_names_are_free() {
     std::fs::write(ws.join("wooden_chest.json"), "{}").unwrap();
     assert_eq!(pixelforge_gen::suggest_name(&ws, &image_req()), "wooden_chest_2");
     let _ = Path::new("");
+}
+
+#[test]
+fn style_words_palette_and_a_second_terrain() {
+    let ws = workspace("style");
+    let style = generate::style::Style { name: "test village".into(), description: "cozy storybook".into(), palette: vec!["#2a6e2a".into(), "#3050c0".into(), "#2a1d14".into()], ..Default::default() };
+    style.save(&ws).unwrap();
+    let fake = Fake::new(10.0);
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
+    run(&provider(&fake), &ws, "ground", &req, &mut quiet()).unwrap();
+    let s = Sprite::load(&ws.join("ground.json")).unwrap();
+    // Sent with the style's words, stored without them; locked to the style palette.
+    let body = fake.0.lock().unwrap().posts[0].1.clone();
+    assert_eq!(body["upper_description"], "short grass, cozy storybook");
+    let p = Provenance::of(&s).unwrap();
+    assert_eq!(p.request, req);
+    assert_eq!(p.style.as_deref(), Some("test village"));
+    assert_eq!(p.ids["base_id"], "grass-id");
+    assert!(s.palette.iter().all(|c| style.colors().unwrap().contains(c)), "{:?}", s.palette);
+
+    // A path on the same grass: built on the stored base id, added into the same tileset.
+    let path = Request::Tileset { base: String::new(), painted: "dirt path".into(), terrain_name: "path".into(), tile: 16, base_walkable: true, painted_walkable: true, into: Some("ground".into()), seed: None };
+    assert!(run(&provider(&fake), &ws, "other", &path, &mut quiet()).is_err(), "adding saves into the tileset named");
+    run(&provider(&fake), &ws, "ground", &path, &mut quiet()).unwrap();
+    let body = fake.0.lock().unwrap().posts.last().unwrap().1.clone();
+    assert_eq!(body["upper_base_tile_id"], "grass-id");
+    assert!(body.get("upper_walkable").is_none(), "PixelLab refuses walkability for a reused base");
+    assert_eq!(body["upper_description"], "short grass, cozy storybook");
+    assert_eq!(body["lower_description"], "dirt path, cozy storybook");
+    let t = Sprite::load(&ws.join("ground.json")).unwrap();
+    assert_eq!(t.terrains.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["water", "path"]);
+    assert_eq!(t.extra["terrain_props"]["water"]["solid"], true);
+    assert!(t.extra["terrain_props"].get("path").is_none());
+    let p = Provenance::of(&t).unwrap();
+    assert_eq!(p.request, req, "the tileset keeps its first request");
+    assert_eq!(p.added.len(), 1);
+    assert_eq!(p.added[0].request, path);
+    // Adding the same terrain again is refused before spending.
+    let left = fake.0.lock().unwrap().generations;
+    assert!(run(&provider(&fake), &ws, "ground", &path, &mut quiet()).is_err());
+    assert_eq!(fake.0.lock().unwrap().generations, left);
+    std::fs::remove_dir_all(&ws).unwrap();
 }

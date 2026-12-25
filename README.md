@@ -34,6 +34,8 @@ cargo run --release -p pixelforge-cli -- --dir path/to/art pixelize grass.png --
 cargo run --release -p pixelforge-cli -- --dir path/to/art assets list --tag enemy
 cargo run --release -p pixelforge-cli -- --dir path/to/art generate character "knight in silver armour" --anim walking --anim "idle breathing"
 cargo run --release -p pixelforge-cli -- --dir path/to/art generate tileset --base "short grass" --painted "pond water" --terrain water
+cargo run --release -p pixelforge-cli -- --dir path/to/art generate kit village.txt --estimate
+cargo run --release -p pixelforge-cli -- --dir path/to/art assets sheet --tag village -o sheet.png
 cargo run --release -p pixelforge-cli -- --dir path/to/art assets rename slime "green slime"   # maps follow
 ```
 
@@ -58,6 +60,22 @@ above a limit (10 generations by default; `.pixelforge/generate.json`). What eac
 logged in `.pixelforge/generations.jsonl` (`pixelforge-cli generate log`). The API key is read from
 `PIXELLAB_API_KEY` or `~/.config/pixelforge/pixellab_key` and only sent to PixelLab's API. The
 `pixelforge-gen` crate keeps providers behind one interface, so others can be added.
+
+**Styles and kits.** For a set of assets that look like one game:
+- A **style** (`.pixelforge/style.json`) holds words added to every description, a palette every
+  result is locked to, and the view, outline, detail and sizes new requests start from. The
+  Generate dialog shows it and starts from it.
+- A **kit** is a plain-text list (example: [examples/kits](examples/kits)) of everything a game needs, one asset per line
+  (`character hero anims=walk,idle: young farmer in a straw hat`). `pixelforge-cli generate kit
+  list.txt` shows the total cost, then makes the assets in order, tagged with the list's name and
+  marked draft. Already-made assets are skipped, so a stopped run carries on where it left off.
+  `terrain` lines add a path or farm soil to a tileset made earlier, on the same grass.
+- `pixelforge-cli assets sheet --tag <kit> -o sheet.png` draws the whole set on one labelled
+  sheet for review. In the app, filter the Assets view by the kit's tag, then mark each asset
+  final or Regenerate it.
+- [docs/asset-contract.md](docs/asset-contract.md) lists the conventions game code can rely on
+  (names, `walk_down`-style tags, feet pivots, terrains by name, collision as data), so a game's
+  mechanics can be built first and its art swapped later.
 
 **Game export.** "Export game" in the app (or `pixelforge-cli export`) writes `game.json`,
 one self-contained JSON per map (layer roles, collision, wall edges, markers), tileset PNGs and

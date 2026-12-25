@@ -130,13 +130,39 @@ impl PixelLab {
         Ok(Generated { sprite: convert::frames_sprite(name, &imgs, Some(tag), 120, pal), ids: json!({"job": job}) })
     }
 
-    fn tileset(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, seed } = req else { unreachable!() };
+    fn tileset(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
+        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, seed } = req else { unreachable!() };
         let mut body = json!({
             "lower_description": painted, "upper_description": base,
             "tile_size": {"width": tile, "height": tile}, "transition_size": 0.0, "mode": "standard",
             "lower_walkable": painted_walkable, "upper_walkable": base_walkable,
         });
+        // Adding to an existing tileset: make the new one on the same base terrain.
+        let adding = match (into, source) {
+            (Some(_), Some(s)) => Some(s),
+            (Some(t), None) => return Err(Error::Invalid(format!("couldn't read {t}"))),
+            _ => None,
+        };
+        if let Some(src) = adding {
+            let prov = pixelforge_core::generate::Provenance::of(src).ok_or_else(|| Error::Invalid(format!("{} wasn't made with PixelLab, so there's no base to build on", src.name)))?;
+            let Request::Tileset { base: first_base, .. } = &prov.request else {
+                return Err(Error::Invalid(format!("{} isn't a generated tileset", src.name)));
+            };
+            let base_id = match prov.ids["base_id"].as_str() {
+                Some(b) => b.to_string(),
+                None => {
+                    let id = prov.ids["tileset"].as_str().ok_or_else(|| Error::Invalid(format!("{} has no PixelLab tileset id", src.name)))?;
+                    let t: Value = serde_json::from_slice(&self.t.get(&format!("/tilesets/{id}"))?).map_err(|e| Error::Failed(e.to_string()))?;
+                    t["metadata"]["terrain_ids"]["upper"].as_str().ok_or_else(|| Error::Failed(format!("PixelLab has no base terrain id for {}", src.name)))?.to_string()
+                }
+            };
+            if base.trim().is_empty() {
+                body["upper_description"] = json!(first_base);
+            }
+            // The reused base keeps the walkability its own tileset gave it.
+            body.as_object_mut().expect("object").remove("upper_walkable");
+            body["upper_base_tile_id"] = json!(base_id);
+        }
         if let Some(s) = seed {
             body["seed"] = json!(s);
         }
@@ -154,8 +180,15 @@ impl PixelLab {
             let corners = ["NW", "NE", "SW", "SE"].map(|k| c[k].as_str() == Some("lower"));
             wang.push(WangTile { image: self.image_of(&tl["image"])?, corners });
         }
-        let s = convert::wang_tileset(name, terrain_name, &wang, !base_walkable, !painted_walkable, palette)?;
-        Ok(Generated { sprite: s, ids: json!({"tileset": id, "job": job}) })
+        let mut ids = json!({"tileset": id, "job": job});
+        if let Some(b) = t["metadata"]["terrain_ids"]["upper"].as_str() {
+            ids["base_id"] = json!(b);
+        }
+        let s = match adding {
+            Some(src) => convert::add_wang_terrain(src, terrain_name, &wang, !painted_walkable, palette)?,
+            None => convert::wang_tileset(name, terrain_name, &wang, !base_walkable, !painted_walkable, palette)?,
+        };
+        Ok(Generated { sprite: s, ids })
     }
 
     fn character(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
@@ -257,7 +290,7 @@ impl Provider for PixelLab {
         match req {
             Request::Image { .. } => self.image(req, name, palette, progress),
             Request::Character { .. } => self.character(req, name, palette, progress),
-            Request::Tileset { .. } => self.tileset(req, name, palette, progress),
+            Request::Tileset { .. } => self.tileset(req, name, source, palette, progress),
             Request::Animate { .. } => self.animate(req, name, source, palette, progress),
         }
     }

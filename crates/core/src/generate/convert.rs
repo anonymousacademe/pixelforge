@@ -280,7 +280,78 @@ const ROLE_NEIGHBOURS: [(bool, bool, bool); 5] =
 /// Build a tileset from a Wang corner set: tile 0 is the base fill, 1–5 the painted terrain's
 /// auto-tile sources (each quarter cut from the Wang tile with the right corners), then its 47
 /// blob tiles. `solid` marks what blocks movement in the game export.
-pub fn wang_tileset(name: &str, terrain: &str, tiles: &[WangTile], base_solid: bool, painted_solid: bool, palette: Option<&[Rgba]>) -> Result<Sprite> {
+fn set_solid_terrain(s: &mut Sprite, terrain: &str) {
+    let props = s.extra.entry("terrain_props").or_insert_with(|| json!({}));
+    if !props.is_object() {
+        *props = json!({});
+    }
+    props[terrain] = json!({"solid": true});
+}
+
+/// A tileset's sheet as one RGBA image (visible layers of frame 0, bottom first).
+fn sheet_image(s: &Sprite) -> RgbaImage {
+    let mut img = RgbaImage::new(s.width, s.height);
+    for (l, layer) in s.layers.iter().enumerate() {
+        if !layer.visible {
+            continue;
+        }
+        for (i, &p) in s.cels[l][0].pixels.iter().enumerate() {
+            if p != 0 {
+                img.put(i % s.width, i / s.width, s.color(p));
+            }
+        }
+    }
+    img
+}
+
+/// Add an auto-tiling terrain, from PixelLab corner tiles made on the same base, to an existing
+/// tileset. Its tiles, terrains and properties stay where they are; the five source tiles go in
+/// new rows after them, then the 47 generated tiles. Colours are locked over the whole sheet
+/// (to `palette` if given), and layers are flattened.
+pub fn add_wang_terrain(existing: &Sprite, terrain: &str, tiles: &[WangTile], painted_solid: bool, palette: Option<&[Rgba]>) -> Result<Sprite> {
+    let (tw, th, cols, rows) = existing.tile_grid().ok_or_else(|| Error::Invalid(format!("{} is not a tileset", existing.name)))?;
+    if existing.terrains.iter().any(|t| t.name == terrain) {
+        return Err(Error::Invalid(format!("{} already has a terrain called {terrain}", existing.name)));
+    }
+    let (t, _, sources) = wang_parts(tiles)?;
+    if t != tw || t != th {
+        return Err(Error::Invalid(format!("the new tiles are {t} px but {} uses {tw}×{th}", existing.name)));
+    }
+    let sheet = sheet_image(existing);
+    let start = cols * rows;
+    let height = existing.height + sources.len().div_ceil(cols) * th;
+    let mut img = RgbaImage::new(existing.width, height);
+    for y in 0..existing.height {
+        for x in 0..existing.width {
+            img.put(x, y, sheet.pixel(x, y));
+        }
+    }
+    for (k, src) in sources.iter().enumerate() {
+        let (ox, oy) = (((start + k) % cols) * tw, ((start + k) / cols) * th);
+        for y in 0..t {
+            for x in 0..t {
+                img.put(ox + x, oy + y, src.pixel(x, y));
+            }
+        }
+    }
+    let (pal, idx) = lock(&[&img], palette, MAX_COLORS);
+    let mut s = new_sprite(&existing.name, existing.width, height, pal, idx);
+    s.tile_size = existing.tile_size;
+    s.terrains = existing.terrains.clone();
+    s.tile_kinds = existing.tile_kinds.clone();
+    s.wall_sets = existing.wall_sets.clone();
+    s.extra = existing.extra.clone();
+    let first = start as i32;
+    generate_autotile(&mut s, terrain, &[first, first + 1, first + 2, first + 3, first + 4], None)?;
+    if painted_solid {
+        set_solid_terrain(&mut s, terrain);
+    }
+    Ok(s)
+}
+
+/// The base tile and the five source tiles (island, strips, cross, fill) cut from PixelLab's
+/// corner tiles.
+fn wang_parts(tiles: &[WangTile]) -> Result<(usize, RgbaImage, Vec<RgbaImage>)> {
     let t = tiles.first().ok_or_else(|| Error::Invalid("the tileset came back empty".into()))?.image.width;
     if t % 2 != 0 || tiles.iter().any(|w| w.image.width != t || w.image.height != t) {
         return Err(Error::Invalid("tiles must be square, even and all the same size".into()));
@@ -309,6 +380,11 @@ pub fn wang_tileset(name: &str, terrain: &str, tiles: &[WangTile], base_solid: b
         }
         sources.push(img);
     }
+    Ok((t, base, sources))
+}
+
+pub fn wang_tileset(name: &str, terrain: &str, tiles: &[WangTile], base_solid: bool, painted_solid: bool, palette: Option<&[Rgba]>) -> Result<Sprite> {
+    let (t, base, sources) = wang_parts(tiles)?;
     let mut all: Vec<&RgbaImage> = vec![&base];
     all.extend(sources.iter());
     let (pal, idx) = lock(&all, palette, MAX_COLORS);
@@ -325,7 +401,7 @@ pub fn wang_tileset(name: &str, terrain: &str, tiles: &[WangTile], base_solid: b
     s.tile_size = Some([t, t]);
     generate_autotile(&mut s, terrain, &[1, 2, 3, 4, 5], None)?;
     if painted_solid {
-        s.extra.insert("terrain_props".into(), json!({terrain: {"solid": true}}));
+        set_solid_terrain(&mut s, terrain);
     }
     if base_solid {
         s.extra.insert("tile_props".into(), json!({"0": {"solid": true}}));
@@ -408,11 +484,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wang_set_becomes_an_autotile_terrain() {
-        // 16 Wang tiles like real ones: the corner terrains blend across the tile (bilinear), so
-        // water grows from the painted corners.
-        let (grass, water) = ([40, 160, 40, 255], [40, 60, 200, 255]);
+    /// 16 Wang tiles like real ones: the corner terrains blend across the tile (bilinear), so the
+    /// painted terrain grows from its corners.
+    fn wang_set(base: [u8; 4], painted: [u8; 4]) -> Vec<WangTile> {
+        let (grass, water) = (base, painted);
         let mut tiles = Vec::new();
         for n in 0..16u8 {
             let corners = [n & 1 != 0, n & 2 != 0, n & 4 != 0, n & 8 != 0];
@@ -429,6 +504,39 @@ mod tests {
             }
             tiles.push(WangTile { image: img, corners });
         }
+        tiles
+    }
+
+    #[test]
+    fn a_second_terrain_joins_the_tileset() {
+        let (grass, water, dirt) = ([40, 160, 40, 255], [40, 60, 200, 255], [150, 100, 50, 255]);
+        let mut s = wang_tileset("ground", "water", &wang_set(grass, water), false, true, None).unwrap();
+        s.extra.insert("tile_props".into(), json!({"0": {"note": "kept"}}));
+        let before = s.tile_count();
+        let water_tiles = s.terrains[0].tiles.clone();
+        let t = add_wang_terrain(&s, "path", &wang_set(grass, dirt), false, None).unwrap();
+        assert_eq!(t.terrains.len(), 2);
+        assert_eq!(t.terrains[0].tiles, water_tiles, "the water terrain keeps its tiles");
+        assert_eq!(t.terrains[1].name, "path");
+        assert_eq!(t.palette.len(), 3);
+        assert_eq!(t.extra["terrain_props"]["water"]["solid"], true);
+        assert!(t.extra["terrain_props"].get("path").is_none(), "the path is walkable");
+        assert_eq!(t.extra["tile_props"]["0"]["note"], "kept");
+        let px = |i: usize, x: usize, y: usize| {
+            let (ox, oy) = t.tile_origin(i).unwrap();
+            t.color(t.cels[0][0].pixels[(oy + y) * t.width + ox + x])
+        };
+        assert_eq!(px(0, 8, 8), grass, "base fill unchanged");
+        assert_eq!(px(5, 0, 0), water, "water fill source unchanged");
+        assert_eq!(px(before + 4, 3, 3), dirt, "the new fill source");
+        assert_eq!(px(before, 8, 8), dirt, "the new island");
+        assert!(add_wang_terrain(&t, "path", &wang_set(grass, dirt), false, None).is_err(), "no duplicate names");
+    }
+
+    #[test]
+    fn wang_set_becomes_an_autotile_terrain() {
+        let (grass, water) = ([40, 160, 40, 255], [40, 60, 200, 255]);
+        let tiles = wang_set(grass, water);
         let s = wang_tileset("pond", "water", &tiles, false, true, None).unwrap();
         assert_eq!(s.tile_size, Some([16, 16]));
         assert_eq!(s.terrains.len(), 1);
