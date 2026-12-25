@@ -1,0 +1,45 @@
+# Dark dungeon style kit: the second of three style tests for the PixelForge asset pathway.
+# Format: kind name [options]: description   (see `pixelforge-cli generate kit --help`)
+
+# Characters: 4 directions, walk and idle (about 8 generations each)
+character hero anims=walk,idle: young adventurer in a dented steel helmet, chainmail and a red cloak, with a short sword
+character skeleton anims=walk,idle: skeleton warrior with a rusty sword and a cracked round shield
+character cultist anims=walk,idle: hooded cultist in a long purple robe holding a glowing staff
+
+# Creatures: a creature image, then an animation of it. Scale is in character frames.
+creature slime scale=0.5: round green slime blob with two shiny eyes
+animate slime_bounce from=slime tag=bounce frames=8: squashes down and bounces up
+creature bat scale=0.5: small dark purple bat with spread wings
+animate bat_fly from=bat tag=fly frames=8: flaps its wings while hovering
+
+# Ground: flagstones with a pit, then murky water and lava in the same dungeon
+tileset dungeon_floor terrain=pit: worn dark grey stone flagstone floor / black bottomless pit
+terrain dungeon_floor water: murky dark green sewer water
+terrain dungeon_floor lava: glowing orange molten lava
+
+# Large pieces (buildings are drawn front-on, 3 characters wide by default)
+building gate scale=1.5: stone archway with a closed iron portcullis
+building altar scale=1.5: stone sacrificial altar with candles and a purple glowing rune
+
+# Props (1 character unless scaled)
+prop torch scale=0.5x1: wooden stick torch held in a small iron wall bracket, with a burning flame on top
+animate torch_burn from=torch tag=burn frames=8: the flame flickers
+prop brazier scale=0.75: iron fire brazier on three legs with burning coals
+prop chest scale=0.75: iron-banded wooden treasure chest, closed
+prop pillar scale=1x2: cracked grey stone pillar
+prop bones scale=0.75: small pile of white skulls and bones
+prop statue scale=1x1.5: weathered stone gargoyle statue
+prop cauldron scale=0.75: black iron cauldron with bubbling green liquid
+prop spikes scale=0.75: square metal floor plate with sharp steel spikes sticking up
+prop banner scale=0.75x1.25: tattered red hanging banner with a skull emblem
+prop coffin scale=1x1.25: plain closed dark wooden coffin lying flat, six-sided lid
+
+# Items (half a character: 16 px)
+item key: single old iron key lying on its side, no frame, no tile behind it
+item potion_red: small round red health potion
+item potion_blue: small round blue mana potion
+item sword: short steel sword
+item scroll: rolled parchment scroll with a red seal
+item gem: glowing purple gem
+item gold: small pile of gold coins
+item shield: round wooden shield with an iron rim

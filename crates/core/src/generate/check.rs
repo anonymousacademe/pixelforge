@@ -47,6 +47,13 @@ pub fn check(s: &Sprite, req: &Request) -> Vec<String> {
         return out;
     }
     let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+    // A background inset from the canvas edge: a near-solid block almost the size of the canvas.
+    let inside = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).filter(|&(x, y)| on(x, y)).count();
+    let solid = inside as f64 / (bw * bh) as f64;
+    if bw * 100 >= w * 85 && bh * 100 >= h * 85 && solid > 0.9 {
+        out.push(format!("has a background (a solid {bw}×{bh} block, {:.0}% filled in)", solid * 100.0));
+        return out;
+    }
     if x0 == 0 && x1 == w - 1 && y0 == 0 {
         out.push("touches the left, right and top edges: it may be cut off, or drawn on its own patch of ground".into());
     }
@@ -85,6 +92,8 @@ mod tests {
         assert!(check(&with(|_, y| y < 30), &req())[0].contains("background"));
         // A background with rounded, empty corners still fills most of the canvas.
         assert!(check(&with(|x, y| (x as i32 - 16).pow(2) + (y as i32 - 16).pow(2) < 19 * 19), &req())[0].contains("background"));
+        // A background square with a one-pixel empty margin round it.
+        assert!(check(&with(|x, y| (1..31).contains(&x) && (1..31).contains(&y)), &req())[0].contains("background"));
         assert!(check(&with(|x, y| (12..20).contains(&x) && (20..28).contains(&y)), &req())[0].contains("drawn small"));
         // A diamond touching the left, right and top edges, with most of its border still empty.
         let wide = check(&with(|x, y| (x as i32 - 16).abs() + (y as i32 - 8).abs() * 2 <= 16), &req());

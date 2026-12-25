@@ -64,8 +64,9 @@ logged in `.pixelforge/generations.jsonl` (`pixelforge-cli generate log`). The A
 **Styles and kits.** For a set of assets that look like one game:
 - A **style** (`.pixelforge/style.json`) holds words added to every description, a palette every
   result is locked to, and the view, outline, detail and sizes new requests start from. The
-  Generate dialog shows it and starts from it.
-- A **kit** is a plain-text list (example: [examples/kits](examples/kits)) of everything a game needs, one asset per line
+  Generate dialog shows it and starts from it. Keep the style's words about the look (colours,
+  shading, contrast), not about things: "warm torchlight accents" put flames on every prop.
+- A **kit** is a plain-text list (examples: a cozy village and a dark dungeon in [examples/kits](examples/kits)) of everything a game needs, one asset per line
   (`character hero anims=walk,idle: young farmer in a straw hat`). `pixelforge-cli generate kit
   list.txt` shows the total cost, then makes the assets in order, tagged with the list's name and
   marked draft. Already-made assets are skipped, so a stopped run carries on where it left off.

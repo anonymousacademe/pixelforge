@@ -1,0 +1,20 @@
+{
+  "name": "dark dungeon",
+  "description": "dark fantasy dungeon pixel art, gloomy cold stone, strong contrast",
+  "palette": [
+    "#0d0b12", "#1a1720", "#26232e", "#35323f", "#4a4655", "#625d6e", "#7f7a8a", "#a19caa",
+    "#1e2630", "#2c3a48", "#405668", "#5f7b8c",
+    "#2a1c16", "#43291d", "#5e3b26", "#7d5233",
+    "#5a1a1e", "#8a2328", "#b8352e", "#e05a3a",
+    "#c46a1e", "#f0952a", "#ffc94a", "#fff1a8",
+    "#1f3324", "#2f5233", "#4d7a3e", "#8aa84e",
+    "#3a1f4a", "#6a3a8a", "#a066d0",
+    "#d8cfb8"
+  ],
+  "view": "high top-down",
+  "outline": "single color black outline",
+  "detail": "medium detail",
+  "tile": 16,
+  "character": 32,
+  "image": 32
+}
