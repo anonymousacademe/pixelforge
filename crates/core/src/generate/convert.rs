@@ -205,7 +205,11 @@ pub type Clips = BTreeMap<String, Vec<RgbaImage>>;
 /// animation, `idle_<dir>` is the still rotation. Every animation's first frame stands on one
 /// shared ground point (the pivot), so walking doesn't jitter between directions.
 pub fn character_sprite(name: &str, rotations: &BTreeMap<String, RgbaImage>, animations: &[(String, Clips)], directions: u8, palette: Option<&[Rgba]>) -> Result<Sprite> {
-    let dirs = &DIRECTIONS[..if directions == 8 { 8 } else { 4 }];
+    let dirs: &[(&str, &str, &str)] = match directions {
+        8 => &DIRECTIONS[..],
+        2 => &DIRECTIONS[2..4],
+        _ => &DIRECTIONS[..4],
+    };
     let mut clips: Vec<(String, Vec<RgbaImage>)> = Vec::new();
     let get = |c: &Clips, ours: &str| -> Option<Vec<RgbaImage>> {
         let (_, pl, other) = dirs.iter().find(|d| d.0 == ours)?;

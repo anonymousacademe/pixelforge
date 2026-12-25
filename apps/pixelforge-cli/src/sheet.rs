@@ -151,7 +151,7 @@ fn pictures(dir: &Path, a: &Asset) -> Vec<Image> {
     } else {
         // A character: each animation's first frame, then the first walk cycle.
         let mut f: Vec<usize> = s.tags.iter().map(|t| t.start).collect();
-        if let Some(w) = s.tags.iter().find(|t| t.name == "walk_down") {
+        if let Some(w) = s.tags.iter().find(|t| t.name == "walk_down").or_else(|| s.tags.iter().find(|t| t.name == "walk_right")) {
             f.extend(w.start + 1..=w.end);
         }
         f
@@ -164,7 +164,7 @@ pub fn render(dir: &Path, assets: &[&Asset], scale: usize, out: &Path) -> Result
     let pad = 4 * scale;
     let label = 5 * scale + 2 * scale;
     // A character to stand next to every prop, faded, so sizes can be compared.
-    let is_character = |s: &Sprite| s.tags.iter().any(|t| t.name.ends_with("_down"));
+    let is_character = |s: &Sprite| s.tags.iter().any(|t| t.name.ends_with("_down") || t.name.ends_with("_right"));
     let sprites: Vec<Option<Sprite>> = assets.iter().map(|a| workspace::load_sprite(dir, &a.name).ok()).collect();
     let reference = sprites
         .iter()

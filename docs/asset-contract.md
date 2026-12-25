@@ -14,7 +14,7 @@ automatically; hand-made ones should too.
 
 - **Animations are tags named `<anim>_<dir>`**: `walk_down`, `idle_left`, `run_up`.
   - Directions: `down`, `up`, `left`, `right`, and for 8-way characters `down_left`,
-    `down_right`, `up_left`, `up_right`.
+    `down_right`, `up_left`, `up_right`. Side-view characters have only `left` and `right`.
   - Common animations: `walk`, `idle`, `run`. A character without `idle` gets a one-frame
     `idle_<dir>` per direction.
   - Games look up `<anim>_<dir>`, then `<anim>`, then `idle_<dir>`, then `idle` (as the demo's
@@ -37,6 +37,8 @@ automatically; hand-made ones should too.
 - Painted terrains are **auto-tiling terrains, found by name** (`water`, `path`, `soil`). Maps
   store tile indices, but editors and generators find tiles through the terrain names, so a kit's
   tileset should offer the same terrain names as the one it replaces.
+- Side-view platforms are the same kind of tileset: tile 0 is empty sky and the painted terrain
+  (`ground` unless named otherwise) is the platforms, marked solid.
 - **Collision is data, not code**: a terrain or tile marked solid (`terrain_props`,
   `tile_props`) blocks movement. Exported maps carry a per-cell `solid` grid.
 - Tile size is the same for every tileset in a kit (16 px in the kits).

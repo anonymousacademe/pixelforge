@@ -232,6 +232,7 @@ impl Generate {
                 base_walkable: !self.base_solid,
                 painted_walkable: self.painted_walkable,
                 into: (!self.into.is_empty()).then(|| self.into.clone()),
+                side: false,
                 quality: if self.quality == Quality::Flash { Quality::Pro } else { self.quality },
                 style_from: self.style_list(),
                 seed,
@@ -239,6 +240,7 @@ impl Generate {
             Mode::Animate => Request::Animate {
                 sprite: self.sprite.clone(),
                 frame: self.source_frame,
+                pose: None,
                 motion: self.motion.trim().into(),
                 tag: self.tag.trim().into(),
                 frames: self.anim_frames,

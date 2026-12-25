@@ -152,6 +152,10 @@ impl Transport for Fake {
                 let job = Fake::job(&mut st, 1.0, json!({"image": png, "status": "completed"}));
                 json!({"background_job_id": job, "object_id": "o1", "status": "queued"})
             }
+            "/create-tileset-sidescroller" => {
+                let job = Fake::job(&mut st, 1.0, json!({}));
+                json!({"background_job_id": job, "tileset_id": "side1", "status": "processing"})
+            }
             "/generate-image-v2" => {
                 // Four candidates; the first fills the canvas (a background the checks flag).
                 let mut bg = pixelforge_render::Image::new(32, 32);
@@ -271,7 +275,7 @@ fn character_with_walk_and_mirrored_east() {
 fn tileset_becomes_a_terrain_with_collision() {
     let ws = workspace("tileset");
     let fake = Fake::new(10.0);
-    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, side: false, quality: Default::default(), style_from: vec![], seed: None };
     run(&provider(&fake), &ws, "pond", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("pond.json")).unwrap();
     assert_eq!(s.tile_size, Some([16, 16]));
@@ -287,7 +291,7 @@ fn animate_a_workspace_sprite() {
     let ws = workspace("animate");
     let fake = Fake::new(10.0);
     run(&provider(&fake), &ws, "slime", &image_req(), &mut quiet()).unwrap();
-    let req = Request::Animate { sprite: "slime".into(), frame: 0, motion: "bouncing".into(), tag: "idle".into(), frames: 4, seed: None };
+    let req = Request::Animate { sprite: "slime".into(), frame: 0, pose: None, motion: "bouncing".into(), tag: "idle".into(), frames: 4, seed: None };
     run(&provider(&fake), &ws, "slime_idle", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("slime_idle.json")).unwrap();
     assert_eq!(s.frame_count(), 4);
@@ -301,7 +305,7 @@ fn failures_are_logged_and_save_nothing() {
     let ws = workspace("fail");
     let fake = Fake::new(10.0);
     fake.0.lock().unwrap().fail_jobs = true;
-    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
+    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, side: false, quality: Default::default(), style_from: vec![], seed: None };
     let e = run(&provider(&fake), &ws, "lava", &req, &mut quiet()).unwrap_err().to_string();
     assert!(e.contains("content filter"), "{e}");
     assert!(!ws.join("lava.json").exists());
@@ -329,7 +333,7 @@ fn style_words_palette_and_a_second_terrain() {
     let style = generate::style::Style { name: "test village".into(), description: "cozy storybook".into(), palette: vec!["#2a6e2a".into(), "#3050c0".into(), "#2a1d14".into()], ..Default::default() };
     style.save(&ws).unwrap();
     let fake = Fake::new(10.0);
-    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, side: false, quality: Default::default(), style_from: vec![], seed: None };
     run(&provider(&fake), &ws, "ground", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("ground.json")).unwrap();
     // Sent with the style's words, stored without them; locked to the style palette.
@@ -342,7 +346,7 @@ fn style_words_palette_and_a_second_terrain() {
     assert!(s.palette.iter().all(|c| style.colors().unwrap().contains(c)), "{:?}", s.palette);
 
     // A path on the same grass: built on the stored base id, added into the same tileset.
-    let path = Request::Tileset { base: String::new(), painted: "dirt path".into(), terrain_name: "path".into(), tile: 16, base_walkable: true, painted_walkable: true, into: Some("ground".into()), quality: Default::default(), style_from: vec![], seed: None };
+    let path = Request::Tileset { base: String::new(), painted: "dirt path".into(), terrain_name: "path".into(), tile: 16, base_walkable: true, painted_walkable: true, into: Some("ground".into()), side: false, quality: Default::default(), style_from: vec![], seed: None };
     assert!(run(&provider(&fake), &ws, "other", &path, &mut quiet()).is_err(), "adding saves into the tileset named");
     run(&provider(&fake), &ws, "ground", &path, &mut quiet()).unwrap();
     let body = fake.0.lock().unwrap().posts.last().unwrap().1.clone();
@@ -454,12 +458,44 @@ fn pro_tilesets_send_the_style_picture_or_the_palette() {
     let ws = workspace("protiles");
     let fake = Fake::new(100.0);
     run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).unwrap();
-    let req = Request::Tileset { base: "flagstones".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: generate::Quality::Pro, style_from: vec!["chest".into()], seed: None };
+    let req = Request::Tileset { base: "flagstones".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, side: false, quality: generate::Quality::Pro, style_from: vec!["chest".into()], seed: None };
     assert_eq!(req.estimate(), 15.0);
     run(&provider(&fake), &ws, "floor", &req, &mut quiet()).unwrap();
     let (_, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
     assert_eq!(body["mode"], "pro");
     assert!(body["style_image"]["base64"].is_string());
     assert!(body.get("target_palette").is_none(), "PixelLab refuses a palette and a style picture together");
+    std::fs::remove_dir_all(&ws).unwrap();
+}
+
+#[test]
+fn side_view_platforms_and_animating_from_a_pose() {
+    let ws = workspace("side");
+    let fake = Fake::new(100.0);
+    let req = Request::Tileset { base: "grass".into(), painted: "stone bricks".into(), terrain_name: "ground".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, side: true, quality: Default::default(), style_from: vec![], seed: None };
+    run(&provider(&fake), &ws, "platforms", &req, &mut quiet()).unwrap();
+    let (path, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
+    assert_eq!(path, "/create-tileset-sidescroller");
+    assert_eq!((body["lower_description"].as_str(), body["transition_description"].as_str(), body["transition_size"].as_f64()), (Some("stone bricks"), Some("grass"), Some(0.25)));
+    let s = Sprite::load(&ws.join("platforms.json")).unwrap();
+    assert_eq!(s.terrains[0].name, "ground");
+    assert_eq!(s.extra["terrain_props"]["ground"]["solid"], json!(true), "platforms are solid: {:?}", s.extra.get("terrain_props"));
+
+    // A two-direction character, then a jump animated from its right-facing frame.
+    let hero = Request::Character { prompt: "knight".into(), size: 32, view: "side".into(), outline: String::new(), detail: String::new(), directions: 2, animations: vec!["walking".into()], frames: 8, mirror_east: true, seed: None };
+    run(&provider(&fake), &ws, "hero", &hero, &mut quiet()).unwrap();
+    let (_, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
+    assert_eq!(body["directions"], json!(["west"]));
+    let h = Sprite::load(&ws.join("hero.json")).unwrap();
+    let names: Vec<&str> = h.tags.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"walk_left") && names.contains(&"walk_right") && !names.iter().any(|n| n.ends_with("_down")), "{names:?}");
+    let jump = Request::Animate { sprite: "hero".into(), frame: 0, pose: Some("idle_right".into()), motion: "jumps".into(), tag: "jump".into(), frames: 4, seed: None };
+    run(&provider(&fake), &ws, "hero_jump", &jump, &mut quiet()).unwrap();
+    let mut bad = jump.clone();
+    if let Request::Animate { pose, .. } = &mut bad {
+        *pose = Some("fly_right".into());
+    }
+    let err = run(&provider(&fake), &ws, "hero_fly", &bad, &mut quiet()).unwrap_err();
+    assert!(err.to_string().contains("no animation called fly_right"), "{err}");
     std::fs::remove_dir_all(&ws).unwrap();
 }

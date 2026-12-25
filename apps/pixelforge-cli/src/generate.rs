@@ -268,10 +268,10 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
             common,
         ),
         GenerateCmd::Tileset { base, painted, terrain, tile, painted_walkable, base_solid, better, common } => (
-            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, into: None, quality: better.quality(), style_from: better.style, seed: common.seed },
+            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, into: None, side: false, quality: better.quality(), style_from: better.style, seed: common.seed },
             common,
         ),
-        GenerateCmd::Animate { sprite, motion, tag, frames, frame, common } => (Request::Animate { sprite, frame, motion, tag, frames, seed: common.seed }, common),
+        GenerateCmd::Animate { sprite, motion, tag, frames, frame, common } => (Request::Animate { sprite, frame, pose: None, motion, tag, frames, seed: common.seed }, common),
     };
     req.validate()?;
     let name = common.name.unwrap_or_else(|| pixelforge_gen::suggest_name(dir, &req));

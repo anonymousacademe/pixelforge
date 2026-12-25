@@ -168,6 +168,11 @@ pub enum Request {
         /// Add the terrain to this existing tileset, on its base, instead of making a new one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         into: Option<String>,
+        /// Side-view platforms (a platformer's ground) instead of top-down terrain: `painted` is
+        /// the platform body, `base` its top surface (grass, snow; may be empty), and the rest
+        /// of the map is transparent sky.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        side: bool,
         #[serde(default, skip_serializing_if = "Quality::is_standard")]
         quality: Quality,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -181,6 +186,9 @@ pub enum Request {
         sprite: String,
         #[serde(default)]
         frame: usize,
+        /// Start from the first frame of this animation (e.g. "idle_right") instead of `frame`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pose: Option<String>,
         /// e.g. "idle bounce", "flapping its wings".
         motion: String,
         /// Tag name for the new frames, e.g. "idle".
@@ -196,12 +204,13 @@ fn eight() -> u32 {
     8
 }
 
-/// The PixelLab directions a character needs to be generated in (the rest are mirrored).
+/// The PixelLab directions a character needs to be generated in (the rest are mirrored). Two
+/// directions is left and right only, for side-view games.
 pub fn character_directions(directions: u8, mirror_east: bool) -> Vec<&'static str> {
-    let all: &[&str] = if directions == 8 {
-        &["south", "north", "west", "east", "south-west", "south-east", "north-west", "north-east"]
-    } else {
-        &["south", "north", "west", "east"]
+    let all: &[&str] = match directions {
+        8 => &["south", "north", "west", "east", "south-west", "south-east", "north-west", "north-east"],
+        2 => &["west", "east"],
+        _ => &["south", "north", "west", "east"],
     };
     all.iter().copied().filter(|d| !(mirror_east && d.contains("east"))).collect()
 }
@@ -234,6 +243,8 @@ impl Request {
         match self {
             Request::Image { prompt, .. } | Request::Character { prompt, .. } => prompt.clone(),
             Request::Tileset { painted, into: Some(t), .. } => format!("{painted} added to {t}"),
+            Request::Tileset { base, painted, side: true, .. } if base.trim().is_empty() => format!("{painted} platforms"),
+            Request::Tileset { base, painted, side: true, .. } => format!("{painted} platforms topped with {base}"),
             Request::Tileset { base, painted, .. } => format!("{painted} on {base}"),
             Request::Animate { sprite, motion, .. } => format!("{sprite}: {motion}"),
         }
@@ -284,8 +295,8 @@ impl Request {
                 if !(32..=256).contains(size) {
                     return bad("character size must be 32–256 px".into());
                 }
-                if *directions != 4 && *directions != 8 {
-                    return bad("directions must be 4 or 8".into());
+                if ![2, 4, 8].contains(directions) {
+                    return bad("directions must be 2 (left and right), 4 or 8".into());
                 }
                 if let Some(a) = animations.iter().find(|a| !CHARACTER_ANIMATIONS.iter().any(|(t, _)| t == a)) {
                     return bad(format!("unknown animation \"{a}\""));
@@ -294,8 +305,18 @@ impl Request {
                     return bad("animation frames: 4, 8, 12 or 16".into());
                 }
             }
-            Request::Tileset { base, painted, terrain_name, tile, into, quality, style_from, .. } => {
-                if (into.is_none() && base.trim().is_empty()) || painted.trim().is_empty() {
+            Request::Tileset { base, painted, terrain_name, tile, into, side, quality, style_from, .. } => {
+                if *side {
+                    if painted.trim().is_empty() {
+                        return bad("describe the platforms".into());
+                    }
+                    if into.is_some() {
+                        return bad("platforms are made as a tileset of their own".into());
+                    }
+                    if *tile != 16 && *tile != 32 {
+                        return bad("platform tiles are 16 or 32 px".into());
+                    }
+                } else if (into.is_none() && base.trim().is_empty()) || painted.trim().is_empty() {
                     return bad("describe both terrains".into());
                 }
                 if *quality == Quality::Flash {

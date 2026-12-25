@@ -81,6 +81,11 @@ logged in `.pixelforge/generations.jsonl` (`pixelforge-cli generate log`). The A
   subject drawn much smaller than its canvas. Flagged assets are tagged `needs-fix` and listed
   after a kit run; `generate kit list.txt --redo cat,cottage` makes them again (the old ones go
   to the workspace's `.trash`), and `generate check` re-runs the checks for free.
+- **Side view.** `platform ground: stone bricks / grass` makes platformer ground (PixelLab's
+  sidescroller tiles, auto-tiling, solid, on transparent sky), `character hero dirs=2` faces
+  left and right only, and `animate hero_jump from=hero pose=idle_right tag=jump: jumps` starts
+  an animation from a chosen frame. A style with `"view": "side"` draws props and buildings
+  from the side too.
 - **Better models.** Images and tilesets can use PixelLab's better models: `pro` makes a set
   of candidates to pick from (64 for a 32 px image, for 10 generations; a pro tileset is 15),
   `flash` one better image (5–9). `style=chest,altar` makes it copy the look of assets already in

@@ -24,7 +24,12 @@
 //!   painted terrain can be walked on), `solid` (the base blocks)
 //! - terrain: `terrain <tileset> <terrain name> [walkable]: <painted description>` adds an
 //!   auto-tiling terrain to a tileset made earlier, on the same base
-//! - animate: `from=sprite` (required), `tag=idle`, `frames=8`
+//! - platform: side-view ground for a platformer, `platform ground: stone bricks / grass` (the
+//!   platform body, then an optional top surface); `terrain=` names it (default ground), the
+//!   rest of the map is transparent sky
+//! - animate: `from=sprite` (required), `tag=idle`, `frames=8`, `pose=idle_right` starts from
+//!   the first frame of that animation instead of `frame=`
+//! - character `dirs=2` faces left and right only (side-view games)
 //! - images and tilesets: `pro` uses PixelLab's better model (images: a set of candidates to pick
 //!   from, 10–25 generations; tilesets: 15), `flash` one better image (5–9). `style=a,b` copies the
 //!   look of assets already in the workspace (needs pro or flash).
@@ -82,10 +87,10 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
             _ => Quality::Standard,
         };
         let style_from: Vec<String> = opts.get("style").map(|v| v.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()).unwrap_or_default();
-        if !style_from.is_empty() && !["image", "prop", "building", "item", "creature", "tileset", "terrain"].contains(&kind.as_str()) {
+        if !style_from.is_empty() && !["image", "prop", "building", "item", "creature", "tileset", "terrain", "platform"].contains(&kind.as_str()) {
             return Err(err("style= only works on images and tilesets".into()));
         }
-        if !quality.is_standard() && !["image", "prop", "building", "item", "creature", "tileset", "terrain"].contains(&kind.as_str()) {
+        if !quality.is_standard() && !["image", "prop", "building", "item", "creature", "tileset", "terrain", "platform"].contains(&kind.as_str()) {
             return Err(err("pro and flash only work on images and tilesets".into()));
         }
         let request = match kind.as_str() {
@@ -102,7 +107,8 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                         })
                     }
                 };
-                let view = r.as_ref().map(|r| r.view.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| style.view.clone());
+                // A side-view game sees everything from the side, buildings too.
+                let view = if style.view == "side" { style.view.clone() } else { r.as_ref().map(|r| r.view.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| style.view.clone()) };
                 let (width, height) = match opts.get("size") {
                     None => scale.map_or((style.image, style.image), |sc| style.size_for(sc)),
                     Some(s) => match s.split_once(['x', 'X']) {
@@ -146,6 +152,23 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                     base_walkable: !flag("solid"),
                     painted_walkable: flag("walkable"),
                     into: None,
+                    side: false,
+                    quality,
+                    style_from,
+                    seed,
+                }
+            }
+            "platform" => {
+                let (body, top) = desc.split_once('/').map_or((desc.as_str(), ""), |(b, t)| (b.trim(), t.trim()));
+                Request::Tileset {
+                    base: top.into(),
+                    painted: body.into(),
+                    terrain_name: opts.get("terrain").cloned().unwrap_or_else(|| "ground".into()),
+                    tile: num("tile", style.tile)?,
+                    base_walkable: true,
+                    painted_walkable: false,
+                    into: None,
+                    side: true,
                     quality,
                     style_from,
                     seed,
@@ -153,13 +176,13 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
             }
             "terrain" => {
                 let terrain_name = positional.get(1).cloned().ok_or_else(|| err("expected `terrain <tileset> <terrain name>: description`".into()))?;
-                Request::Tileset { base: String::new(), painted: desc, terrain_name, tile: style.tile, base_walkable: true, painted_walkable: flag("walkable"), into: Some(name.clone()), quality, style_from, seed }
+                Request::Tileset { base: String::new(), painted: desc, terrain_name, tile: style.tile, base_walkable: true, painted_walkable: flag("walkable"), into: Some(name.clone()), side: false, quality, style_from, seed }
             }
             "animate" => {
                 let sprite = opts.get("from").cloned().ok_or_else(|| err("say which sprite to animate with from=...".into()))?;
-                Request::Animate { sprite, frame: num("frame", 0)? as usize, motion: desc, tag: opts.get("tag").cloned().unwrap_or_else(|| "idle".into()), frames: num("frames", 8)?, seed }
+                Request::Animate { sprite, frame: num("frame", 0)? as usize, pose: opts.get("pose").cloned(), motion: desc, tag: opts.get("tag").cloned().unwrap_or_else(|| "idle".into()), frames: num("frames", 8)?, seed }
             }
-            k => return Err(err(format!("unknown kind {k:?}: use character, prop, building, item, creature, image, tileset, terrain or animate"))),
+            k => return Err(err(format!("unknown kind {k:?}: use character, prop, building, item, creature, image, tileset, terrain, platform or animate"))),
         };
         crate::assets::check_name(&name).map_err(|e| err(e.to_string()))?;
         request.validate().map_err(|e| err(e.to_string()))?;
@@ -231,6 +254,19 @@ mod tests {
         assert!(parse("prop rock style=chest: rock", &s).unwrap_err().to_string().contains("needs flash or pro"));
         assert!(parse("tileset g flash terrain=x: a / b", &s).is_err());
         assert!(parse("character c pro: knight", &s).is_err());
+    }
+
+    #[test]
+    fn side_view_platforms_characters_and_poses() {
+        let s = Style { view: "side".into(), ..Style::default() };
+        let e = parse("platform ground: stone bricks / grass\nplatform crates terrain=box pro style=hero: wooden crates\ncharacter hero dirs=2 anims=walk,run: knight\nanimate hero_jump from=hero pose=idle_right tag=jump: jumps\nbuilding hut: hut", &s).unwrap();
+        assert!(matches!(&e[0].request, Request::Tileset { side: true, base, painted, terrain_name, painted_walkable: false, .. } if base == "grass" && painted == "stone bricks" && terrain_name == "ground"));
+        assert!(matches!(&e[1].request, Request::Tileset { side: true, base, quality: Quality::Pro, .. } if base.is_empty()));
+        assert_eq!(e[1].request.summary(), "wooden crates platforms");
+        assert!(matches!(&e[2].request, Request::Character { directions: 2, .. }));
+        assert_eq!(e[2].request.estimate(), 2.0 + 2.0, "west only, east mirrored, for two animations");
+        assert!(matches!(&e[3].request, Request::Animate { pose: Some(p), .. } if p == "idle_right"));
+        assert!(matches!(&e[4].request, Request::Image { view, .. } if view == "side"));
     }
 
     #[test]

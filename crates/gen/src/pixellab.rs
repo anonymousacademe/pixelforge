@@ -169,8 +169,12 @@ impl PixelLab {
     }
 
     fn animate(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Animate { frame, motion, tag, frames, seed, .. } = req else { unreachable!() };
+        let Request::Animate { frame, pose, motion, tag, frames, seed, .. } = req else { unreachable!() };
         let s = source.ok_or_else(|| Error::Invalid("no sprite to animate".into()))?;
+        let frame = &match pose {
+            Some(p) => s.tags.iter().find(|t| &t.name == p).map(|t| t.start).ok_or_else(|| Error::Invalid(format!("{} has no animation called {p}", s.name)))?,
+            None => *frame,
+        };
         if *frame >= s.frame_count() {
             return Err(Error::Invalid(format!("{} has {} frames", s.name, s.frame_count())));
         }
@@ -197,7 +201,10 @@ impl PixelLab {
     }
 
     fn tileset(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, seed, quality, .. } = req else { unreachable!() };
+        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, seed, quality, side, .. } = req else { unreachable!() };
+        if *side {
+            return self.platforms(req, name, palette, style, progress);
+        }
         let mut body = json!({
             "lower_description": painted, "upper_description": base,
             "tile_size": {"width": tile, "height": tile}, "transition_size": 0.0, "mode": "standard",
@@ -263,6 +270,44 @@ impl PixelLab {
             Some(src) => convert::add_wang_terrain(src, terrain_name, &wang, !painted_walkable, palette)?,
             None => convert::wang_tileset(name, terrain_name, &wang, !base_walkable, !painted_walkable, palette)?,
         };
+        Ok(Generated { sprite: s, ids, candidates: Vec::new() })
+    }
+
+    /// Side-view platforms: PixelLab's sidescroller tileset, whose upper terrain is empty sky.
+    fn platforms(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
+        let Request::Tileset { base: top, painted: body_desc, terrain_name, tile, seed, quality, .. } = req else { unreachable!() };
+        let mut body = json!({
+            "lower_description": body_desc,
+            "transition_description": if top.trim().is_empty() { body_desc.as_str() } else { top.as_str() },
+            "transition_size": if top.trim().is_empty() { 0.0 } else { 0.25 },
+            "tile_size": {"width": tile, "height": tile},
+            "mode": if *quality == Quality::Pro { "pro" } else { "standard" },
+        });
+        if let (Quality::Pro, Some(st)) = (quality, style) {
+            body["style_image"] = Self::b64_png(st)?;
+        }
+        if let Some(s) = seed {
+            body["seed"] = json!(s);
+        }
+        progress.say("Starting the platforms");
+        let r = self.t.post("/create-tileset-sidescroller", &body)?;
+        let id = r["tileset_id"].as_str().ok_or_else(|| Error::Failed("PixelLab returned no tileset id".into()))?.to_string();
+        let job = r["background_job_id"].as_str().ok_or_else(|| Error::Failed("PixelLab started no job".into()))?.to_string();
+        self.wait(std::slice::from_ref(&job), "platforms", progress)?;
+        progress.say("Downloading the tiles");
+        let t: Value = serde_json::from_slice(&self.t.get(&format!("/tilesets/{id}"))?).map_err(|e| Error::Failed(e.to_string()))?;
+        let tiles = t["tileset"]["tiles"].as_array().or(t["tiles"].as_array()).ok_or_else(|| Error::Failed("the tileset came back with no tiles".into()))?;
+        let mut wang = Vec::new();
+        for tl in tiles {
+            let c = &tl["corners"];
+            wang.push(WangTile { image: self.image_of(&tl["image"])?, corners: ["NW", "NE", "SW", "SE"].map(|k| c[k].as_str() == Some("lower")) });
+        }
+        let mut ids = json!({"tileset": id, "job": job});
+        if let Some(b) = t["metadata"]["terrain_ids"]["lower"].as_str() {
+            ids["platform_id"] = json!(b);
+        }
+        // The sky can be crossed; the platforms are solid.
+        let s = convert::wang_tileset(name, terrain_name, &wang, false, true, palette)?;
         Ok(Generated { sprite: s, ids, candidates: Vec::new() })
     }
 
