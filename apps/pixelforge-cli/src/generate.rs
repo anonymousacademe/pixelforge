@@ -32,6 +32,32 @@ pub struct Look {
     detail: String,
 }
 
+/// PixelLab's better models, and copying the look of other assets.
+#[derive(Args)]
+pub struct Better {
+    /// A set of candidates from PixelLab's better model (10–25 generations; tilesets 15).
+    #[arg(long, conflicts_with = "flash")]
+    pro: bool,
+    /// One image from the better model (5–9 generations).
+    #[arg(long)]
+    flash: bool,
+    /// Copy the look of these workspace assets (comma-separated; needs --pro or --flash).
+    #[arg(long, value_delimiter = ',')]
+    style: Vec<String>,
+}
+
+impl Better {
+    fn quality(&self) -> generate::Quality {
+        if self.pro {
+            generate::Quality::Pro
+        } else if self.flash {
+            generate::Quality::Flash
+        } else {
+            generate::Quality::Standard
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum GenerateCmd {
     /// Generations left on the account.
@@ -43,6 +69,17 @@ pub enum GenerateCmd {
     /// Run the automatic checks again on generated sprites (all, or the ones named) and tag the
     /// flagged ones `needs-fix` (the tag is removed from ones that now pass). Free.
     Check { names: Vec<String> },
+    /// Draw the candidates of an asset made with --pro (or `pro` in a kit), numbered, the one in
+    /// use outlined.
+    Candidates {
+        name: String,
+        #[arg(short, long)]
+        out: std::path::PathBuf,
+        #[arg(long, default_value_t = 4)]
+        scale: usize,
+    },
+    /// Use another of an asset's candidates (by its number in `generate candidates`). Free.
+    Pick { name: String, index: usize },
     /// Show the workspace style (.pixelforge/style.json): words added to every description,
     /// the palette results are locked to, and the default view, outline, detail and sizes.
     Style,
@@ -73,6 +110,8 @@ pub enum GenerateCmd {
         /// Keep the background instead of making it transparent.
         #[arg(long)]
         opaque: bool,
+        #[command(flatten)]
+        better: Better,
         #[command(flatten)]
         look: Look,
         #[command(flatten)]
@@ -120,6 +159,8 @@ pub enum GenerateCmd {
         /// The base blocks movement.
         #[arg(long)]
         base_solid: bool,
+        #[command(flatten)]
+        better: Better,
         #[command(flatten)]
         common: Common,
     },
@@ -199,16 +240,35 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
             return Ok(());
         }
         GenerateCmd::Kit { file, estimate, yes, tag, redo } => return kit(dir, &file, estimate, yes, tag, &redo),
-        GenerateCmd::Image { prompt, size: sz, opaque, look, common } => {
+        GenerateCmd::Candidates { name, out, scale } => {
+            let list = pixelforge_gen::candidates(dir, &name);
+            if list.is_empty() {
+                return Err(format!("{name} has no candidates (only pro images are made as a set)").into());
+            }
+            let pics = list.iter().map(|p| pixelforge_render::decode::decode(&std::fs::read(p)?).map(|d| d.image).map_err(Into::into)).collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+            let picked = pixelforge_core::workspace::load_sprite(dir, &name).ok().and_then(|s| generate::Provenance::of(&s)).and_then(|p| p.ids["picked"].as_u64()).map(|i| i as usize);
+            crate::sheet::candidates(&pics, picked, scale, &out)?;
+            println!("Wrote {} ({} candidates{}); use another with `generate pick {name} N`", out.display(), pics.len(), picked.map_or(String::new(), |i| format!(", {i} in use")));
+            return Ok(());
+        }
+        GenerateCmd::Pick { name, index } => {
+            let r = pixelforge_gen::pick(dir, &name, index)?;
+            println!("{name} now uses candidate {index}");
+            for c in &r.checks {
+                println!("Check: {c}");
+            }
+            return Ok(());
+        }
+        GenerateCmd::Image { prompt, size: sz, opaque, better, look, common } => {
             let (width, height) = size(&sz)?;
-            (Request::Image { prompt, width, height, view: look.view, outline: look.outline, detail: look.detail, transparent: !opaque, role: None, seed: common.seed }, common)
+            (Request::Image { prompt, width, height, view: look.view, outline: look.outline, detail: look.detail, transparent: !opaque, role: None, quality: better.quality(), style_from: better.style, seed: common.seed }, common)
         }
         GenerateCmd::Character { prompt, size, directions, animations, frames, no_mirror, look, common } => (
             Request::Character { prompt, size, view: look.view, outline: look.outline, detail: look.detail, directions, animations, frames, mirror_east: !no_mirror, seed: common.seed },
             common,
         ),
-        GenerateCmd::Tileset { base, painted, terrain, tile, painted_walkable, base_solid, common } => (
-            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, into: None, seed: common.seed },
+        GenerateCmd::Tileset { base, painted, terrain, tile, painted_walkable, base_solid, better, common } => (
+            Request::Tileset { base, painted, terrain_name: terrain, tile, base_walkable: !base_solid, painted_walkable, into: None, quality: better.quality(), style_from: better.style, seed: common.seed },
             common,
         ),
         GenerateCmd::Animate { sprite, motion, tag, frames, frame, common } => (Request::Animate { sprite, frame, motion, tag, frames, seed: common.seed }, common),
@@ -234,6 +294,10 @@ pub fn run(dir: &Path, cmd: GenerateCmd) -> Result<(), Box<dyn std::error::Error
     );
     for c in &r.checks {
         println!("Check: {c}");
+    }
+    let n = pixelforge_gen::candidates(dir, &name).len();
+    if n > 0 {
+        println!("{n} candidates: see them with `generate candidates {name} -o sheet.png`, use another with `generate pick {name} N`");
     }
     Ok(())
 }
@@ -275,7 +339,7 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
     }
     let redoing = |e: &&generate::kit::Entry| redo.contains(&e.name);
     let todo: Vec<_> = entries.iter().filter(|e| redoing(e) || !done(dir, e)).collect();
-    let total: f64 = todo.iter().map(|e| e.request.estimate()).sum();
+    let total: f64 = todo.iter().map(|e| e.request.estimate()).sum::<f64>() + 0.0;
     for e in &entries {
         let mark = if todo.contains(&e) { format!("~{:>2}", e.request.estimate()) } else { "done".into() };
         println!("{mark}  {:9} {:20} {}", e.request.mode(), e.name, e.request.summary());
@@ -312,6 +376,10 @@ fn kit(dir: &Path, file: &Path, estimate_only: bool, yes: bool, tag: Option<Stri
                 println!("  saved ({} used, {} left)", r.used.map_or("?".into(), |u| u.to_string()), r.left.map_or("?".into(), |l| format!("{:.0}", l.floor())));
                 for c in &r.checks {
                     println!("  check: {c}");
+                }
+                let n = pixelforge_gen::candidates(dir, &e.name).len();
+                if n > 0 {
+                    println!("  {n} candidates (`generate candidates {}` to see them)", e.name);
                 }
                 if !r.checks.is_empty() {
                     flagged.push(e.name.clone());

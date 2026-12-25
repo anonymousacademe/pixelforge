@@ -114,3 +114,39 @@ fn browse_tag_rename_delete_open() {
     assert_eq!(h.state().assets.selected, Some((AssetKind::Map, "field".into())));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn pick_another_candidate() {
+    use pixelforge_core::generate::{self, Provenance, Request};
+    let dir = demo_copy("candidates");
+    // Make the slime look like a pro image with three candidates.
+    let path = dir.join("slime.json");
+    let mut s = Sprite::load(&path).unwrap();
+    let req = Request::Image { prompt: "slime".into(), width: 32, height: 32, view: "low top-down".into(), outline: String::new(), detail: String::new(), transparent: true, role: None, quality: generate::Quality::Pro, style_from: vec![], seed: None };
+    generate::stamp(&mut s, &Provenance { provider: "pixellab".into(), request: req, ids: serde_json::json!({"candidates": 3, "picked": 0}), used: Some(10.0), time: 0, style: None, checks: vec![], added: vec![] });
+    s.save(&path).unwrap();
+    let cands = pixelforge_gen::candidates_dir(&dir, "slime");
+    std::fs::create_dir_all(&cands).unwrap();
+    for i in 0..3u8 {
+        let mut img = pixelforge_render::Image::new(32, 32);
+        for y in 8..32 {
+            for x in 4 + i as usize * 4..28 {
+                img.put(x, y, [60 + i * 60, 160, 80, 255]);
+            }
+        }
+        img.save_png(&cands.join(format!("{i:02}.png"))).unwrap();
+    }
+    let mut h = harness(&dir);
+    h.get_by_label("Assets").click();
+    h.run_steps(4);
+    h.get_by_label("sprite slime").click();
+    h.run_steps(4);
+    h.get_by_label("Candidates (3)");
+    shot(&mut h, "assets-candidates");
+    h.get_by_label("candidate 2").click();
+    h.run_steps(4);
+    let p = Provenance::of(&Sprite::load(&path).unwrap()).unwrap();
+    assert_eq!(p.ids["picked"].as_u64(), Some(2));
+    assert!(h.state().status.contains("now uses candidate 2"), "{}", h.state().status);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -27,7 +27,7 @@ animate torch_burn from=torch tag=burn frames=8: the flame flickers
 prop brazier scale=0.75: iron fire brazier on three legs with burning coals
 prop chest scale=0.75: iron-banded wooden treasure chest, closed
 prop pillar scale=1x2: cracked grey stone pillar
-prop bones scale=0.75: small pile of white skulls and bones
+prop bones scale=0.75 pro style=chest: small pile of white skulls and bones
 prop statue scale=1x1.5: weathered stone gargoyle statue
 prop cauldron scale=0.75: black iron cauldron with bubbling green liquid
 prop spikes scale=0.75: square metal floor plate with sharp steel spikes sticking up

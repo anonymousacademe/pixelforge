@@ -152,6 +152,23 @@ impl Transport for Fake {
                 let job = Fake::job(&mut st, 1.0, json!({"image": png, "status": "completed"}));
                 json!({"background_job_id": job, "object_id": "o1", "status": "queued"})
             }
+            "/generate-image-v2" => {
+                // Four candidates; the first fills the canvas (a background the checks flag).
+                let mut bg = pixelforge_render::Image::new(32, 32);
+                for y in 0..32 {
+                    for x in 0..32 {
+                        bg.put(x, y, [90, 90, 90, 255]);
+                    }
+                }
+                let mut imgs = vec![b64(&bg.png_bytes().unwrap())];
+                imgs.extend((0..3).map(|i| b64(&figure(32, 32, 120 + i * 30))));
+                let job = Fake::job(&mut st, 10.0, json!({"images": imgs}));
+                json!({"background_job_id": job, "status": "processing"})
+            }
+            "/create-image-pro-flash" => {
+                let job = Fake::job(&mut st, 5.0, json!({"images": [b64(&figure(32, 32, 170))]}));
+                json!({"background_job_id": job, "image_id": "i1", "status": "processing"})
+            }
             "/animate-pixminimax" => {
                 let frames: Vec<Value> = (0..4).map(|i| b64(&figure(32, 32, 100 + i * 30))).collect();
                 let job = Fake::job(&mut st, 1.0, json!({"images": frames}));
@@ -180,7 +197,7 @@ fn quiet() -> impl FnMut(&str) {
 }
 
 fn image_req() -> Request {
-    Request::Image { prompt: "wooden chest".into(), width: 32, height: 32, view: "high top-down".into(), outline: "single color black outline".into(), detail: "medium detail".into(), transparent: true, role: None, seed: Some(7) }
+    Request::Image { prompt: "wooden chest".into(), width: 32, height: 32, view: "high top-down".into(), outline: "single color black outline".into(), detail: "medium detail".into(), transparent: true, role: None, quality: Default::default(), style_from: vec![], seed: Some(7) }
 }
 
 #[test]
@@ -254,7 +271,7 @@ fn character_with_walk_and_mirrored_east() {
 fn tileset_becomes_a_terrain_with_collision() {
     let ws = workspace("tileset");
     let fake = Fake::new(10.0);
-    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
     run(&provider(&fake), &ws, "pond", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("pond.json")).unwrap();
     assert_eq!(s.tile_size, Some([16, 16]));
@@ -284,7 +301,7 @@ fn failures_are_logged_and_save_nothing() {
     let ws = workspace("fail");
     let fake = Fake::new(10.0);
     fake.0.lock().unwrap().fail_jobs = true;
-    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
+    let req = Request::Tileset { base: "grass".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
     let e = run(&provider(&fake), &ws, "lava", &req, &mut quiet()).unwrap_err().to_string();
     assert!(e.contains("content filter"), "{e}");
     assert!(!ws.join("lava.json").exists());
@@ -312,7 +329,7 @@ fn style_words_palette_and_a_second_terrain() {
     let style = generate::style::Style { name: "test village".into(), description: "cozy storybook".into(), palette: vec!["#2a6e2a".into(), "#3050c0".into(), "#2a1d14".into()], ..Default::default() };
     style.save(&ws).unwrap();
     let fake = Fake::new(10.0);
-    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, seed: None };
+    let req = Request::Tileset { base: "short grass".into(), painted: "pond water".into(), terrain_name: "water".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: Default::default(), style_from: vec![], seed: None };
     run(&provider(&fake), &ws, "ground", &req, &mut quiet()).unwrap();
     let s = Sprite::load(&ws.join("ground.json")).unwrap();
     // Sent with the style's words, stored without them; locked to the style palette.
@@ -325,7 +342,7 @@ fn style_words_palette_and_a_second_terrain() {
     assert!(s.palette.iter().all(|c| style.colors().unwrap().contains(c)), "{:?}", s.palette);
 
     // A path on the same grass: built on the stored base id, added into the same tileset.
-    let path = Request::Tileset { base: String::new(), painted: "dirt path".into(), terrain_name: "path".into(), tile: 16, base_walkable: true, painted_walkable: true, into: Some("ground".into()), seed: None };
+    let path = Request::Tileset { base: String::new(), painted: "dirt path".into(), terrain_name: "path".into(), tile: 16, base_walkable: true, painted_walkable: true, into: Some("ground".into()), quality: Default::default(), style_from: vec![], seed: None };
     assert!(run(&provider(&fake), &ws, "other", &path, &mut quiet()).is_err(), "adding saves into the tileset named");
     run(&provider(&fake), &ws, "ground", &path, &mut quiet()).unwrap();
     let body = fake.0.lock().unwrap().posts.last().unwrap().1.clone();
@@ -362,5 +379,87 @@ fn buildings_are_map_objects() {
     assert_eq!(body["outline"], "single color outline", "map objects have no black outline option");
     let s = Sprite::load(&ws.join("cottage.json")).unwrap();
     assert_eq!(Provenance::of(&s).unwrap().ids["object"], "o1");
+    std::fs::remove_dir_all(&ws).unwrap();
+}
+
+fn better(quality: generate::Quality, style_from: &[&str]) -> Request {
+    let mut r = image_req();
+    if let Request::Image { quality: q, style_from: s, prompt, .. } = &mut r {
+        *q = quality;
+        *s = style_from.iter().map(|n| n.to_string()).collect();
+        *prompt = "pile of bones".into();
+    }
+    r
+}
+
+#[test]
+fn pro_images_make_candidates_copy_a_style_and_can_be_repicked() {
+    let ws = workspace("pro");
+    let fake = Fake::new(100.0);
+    run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).unwrap();
+    // A missing reference is refused before anything is spent.
+    let err = run(&provider(&fake), &ws, "bones", &better(generate::Quality::Pro, &["altar"]), &mut quiet()).unwrap_err();
+    assert!(err.to_string().contains("no sprite called altar"), "{err}");
+    assert_eq!(fake.0.lock().unwrap().posts.len(), 1);
+
+    let r = run(&provider(&fake), &ws, "bones", &better(generate::Quality::Pro, &["chest"]), &mut quiet()).unwrap();
+    assert_eq!((r.estimate, r.used), (10.0, Some(10.0)));
+    assert!(r.checks.is_empty(), "the flagged candidate isn't the one picked: {:?}", r.checks);
+    let (path, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
+    assert_eq!(path, "/generate-image-v2");
+    assert!(body["style_image"]["image"]["base64"].is_string());
+    assert!(body["style_image"]["size"]["width"].as_u64().unwrap() <= 32, "the chest, cropped to what is drawn");
+    assert!(body.get("target_palette").is_none(), "the style picture sets the colours");
+    assert!(body["description"].as_str().unwrap().contains("high top-down view"));
+    assert_eq!(pixelforge_gen::candidates(&ws, "bones").len(), 4);
+    let p = Provenance::of(&Sprite::load(&ws.join("bones.json")).unwrap()).unwrap();
+    assert_eq!((p.ids["candidates"].as_u64(), p.ids["picked"].as_u64()), (Some(4), Some(1)));
+
+    // Picking another candidate keeps the name, provenance and tags, and runs the checks again.
+    let r = pixelforge_gen::pick(&ws, "bones", 0).unwrap();
+    assert!(r.checks[0].contains("background"));
+    let s = Sprite::load(&ws.join("bones.json")).unwrap();
+    let p = Provenance::of(&s).unwrap();
+    assert_eq!(p.ids["picked"].as_u64(), Some(0));
+    assert!(assets::Meta::of(&s.extra).tags.iter().any(|t| t == generate::check::FLAG));
+    pixelforge_gen::pick(&ws, "bones", 2).unwrap();
+    assert!(!assets::Meta::of(&Sprite::load(&ws.join("bones.json")).unwrap().extra).tags.iter().any(|t| t == generate::check::FLAG));
+    assert!(pixelforge_gen::pick(&ws, "bones", 9).is_err());
+    std::fs::remove_dir_all(&ws).unwrap();
+}
+
+#[test]
+fn flash_takes_one_reference_that_fits_its_canvas() {
+    let ws = workspace("flash");
+    let fake = Fake::new(100.0);
+    let mut cottage = image_req();
+    if let Request::Image { role, width, height, .. } = &mut cottage {
+        (*role, *width, *height) = (Some("building".into()), 96, 96);
+    }
+    run(&provider(&fake), &ws, "cottage", &cottage, &mut quiet()).unwrap();
+    run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).unwrap();
+    let err = run(&provider(&fake), &ws, "key", &better(generate::Quality::Flash, &["cottage"]), &mut quiet()).unwrap_err();
+    assert!(err.to_string().contains("fits inside its 32×32 canvas"), "{err}");
+    let r = run(&provider(&fake), &ws, "key", &better(generate::Quality::Flash, &["cottage", "chest"]), &mut quiet()).unwrap();
+    assert_eq!(r.used, Some(5.0));
+    let (path, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
+    assert_eq!(path, "/create-image-pro-flash");
+    assert!(body["style_image"]["size"]["width"].as_u64().unwrap() <= 32);
+    assert!(pixelforge_gen::candidates(&ws, "key").is_empty(), "one image is not a set");
+    std::fs::remove_dir_all(&ws).unwrap();
+}
+
+#[test]
+fn pro_tilesets_send_the_style_picture_or_the_palette() {
+    let ws = workspace("protiles");
+    let fake = Fake::new(100.0);
+    run(&provider(&fake), &ws, "chest", &image_req(), &mut quiet()).unwrap();
+    let req = Request::Tileset { base: "flagstones".into(), painted: "lava".into(), terrain_name: "lava".into(), tile: 16, base_walkable: true, painted_walkable: false, into: None, quality: generate::Quality::Pro, style_from: vec!["chest".into()], seed: None };
+    assert_eq!(req.estimate(), 15.0);
+    run(&provider(&fake), &ws, "floor", &req, &mut quiet()).unwrap();
+    let (_, body) = fake.0.lock().unwrap().posts.last().unwrap().clone();
+    assert_eq!(body["mode"], "pro");
+    assert!(body["style_image"]["base64"].is_string());
+    assert!(body.get("target_palette").is_none(), "PixelLab refuses a palette and a style picture together");
     std::fs::remove_dir_all(&ws).unwrap();
 }

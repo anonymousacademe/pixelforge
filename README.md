@@ -81,6 +81,13 @@ logged in `.pixelforge/generations.jsonl` (`pixelforge-cli generate log`). The A
   subject drawn much smaller than its canvas. Flagged assets are tagged `needs-fix` and listed
   after a kit run; `generate kit list.txt --redo cat,cottage` makes them again (the old ones go
   to the workspace's `.trash`), and `generate check` re-runs the checks for free.
+- **Better models.** Images and tilesets can use PixelLab's better models: `pro` makes a set
+  of candidates to pick from (64 for a 32 px image, for 10 generations; a pro tileset is 15),
+  `flash` one better image (5–9). `style=chest,altar` makes it copy the look of assets already in
+  the workspace (`prop bones scale=0.75 pro style=chest: pile of skulls`). The checks pick the
+  first candidate that passes; pick another in the Assets view, or with `generate candidates
+  bones -o c.png` and `generate pick bones 9`. A good way to spend: draft everything cheaply,
+  then remake the assets you'll keep with `pro` and your best assets as the style.
 - `pixelforge-cli assets sheet --tag <kit> -o sheet.png` draws the whole set on one labelled
   sheet for review, bottom-aligned, with a faded character next to every prop to compare sizes. In the app, filter the Assets view by the kit's tag, then mark each asset
   final or Regenerate it.

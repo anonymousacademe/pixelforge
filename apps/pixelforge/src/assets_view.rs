@@ -50,6 +50,8 @@ pub struct AssetsView {
     pub rename_buf: String,
     pub confirm_delete: bool,
     show_problems: bool,
+    /// Textures of generated candidates, by file and when it was written.
+    candidates: HashMap<(PathBuf, Option<SystemTime>), TextureHandle>,
 }
 
 fn to_color_image(img: &Image) -> ColorImage {
@@ -289,6 +291,51 @@ impl AssetsView {
         }
     }
 
+    /// A generated asset's other candidates (pro images come as a set): click one to use it.
+    fn candidate_picker(&mut self, ui: &mut egui::Ui, dir: &Path, a: &Asset, locked: bool, action: &mut Option<Action>) {
+        let list = pixelforge_gen::candidates(dir, &a.name);
+        if list.is_empty() {
+            return;
+        }
+        let picked = self.sprite(a).and_then(pixelforge_core::generate::Provenance::of).and_then(|p| p.ids["picked"].as_u64()).map(|i| i as usize);
+        egui::CollapsingHeader::new(format!("Candidates ({})", list.len())).id_salt(("candidates", &a.name)).default_open(true).show(ui, |ui| {
+            ui.label(RichText::new("PixelLab made these as one set. Click one to use it instead (free).").small().weak());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                for (i, path) in list.iter().enumerate() {
+                    let key = (path.clone(), crate::modified(path));
+                    let tex = match self.candidates.get(&key) {
+                        Some(t) => t.clone(),
+                        None => {
+                            let Ok(d) = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| pixelforge_render::decode::decode(&b).map_err(|e| e.to_string())) else { continue };
+                            let t = ui.ctx().load_texture(format!("cand:{}", path.display()), to_color_image(&d.image), TextureOptions::NEAREST);
+                            self.candidates.insert(key, t.clone());
+                            t
+                        }
+                    };
+                    let size = tex.resolution_vec2();
+                    let k = (40.0 / size.x.max(size.y)).max(1.0).floor();
+                    let mut b = egui::Button::image(egui::Image::new(&tex).fit_to_exact_size(size * k)).fill(Color32::from_gray(40));
+                    if Some(i) == picked {
+                        b = b.stroke(Stroke::new(2.0, Color32::from_rgb(255, 190, 90)));
+                    }
+                    let r = ui.add_enabled(!locked, b);
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !locked, format!("candidate {i}")));
+                    let r = r.on_hover_text(if Some(i) == picked { format!("Candidate {i} (in use)") } else { format!("Use candidate {i}") });
+                    if r.clicked() && Some(i) != picked {
+                        *action = Some(match pixelforge_gen::pick(dir, &a.name, i) {
+                            Ok(rep) => Action::Changed {
+                                gone: a.path.clone(),
+                                message: format!("{} now uses candidate {i}{}", a.name, if rep.checks.is_empty() { String::new() } else { format!(". Check: {}", rep.checks.join("; ")) }),
+                            },
+                            Err(e) => Action::Status(format!("Couldn't use candidate {i}: {e}")),
+                        });
+                    }
+                }
+            });
+        });
+    }
+
     /// The selected asset's details, for the inspector. `busy` = the open document has unsaved
     /// edits, so files must not change under it.
     pub fn details(&mut self, ui: &mut egui::Ui, dir: &Path, checker: &TextureHandle, busy: Option<&Path>) -> Option<Action> {
@@ -333,9 +380,12 @@ impl AssetsView {
                 action = Some(Action::Generate { request: None, animate: Some(a.name.clone()) });
             }
         });
+        let locked = busy == Some(a.path.as_path());
+        if a.kind == AssetKind::Sprite && a.generated.is_some() {
+            self.candidate_picker(ui, dir, &a, locked, &mut action);
+        }
         ui.separator();
 
-        let locked = busy == Some(a.path.as_path());
         if locked {
             ui.label(RichText::new("Unsaved edits to this asset are open: save or revert them to change its details.").small().color(Color32::from_rgb(255, 190, 90)));
         }

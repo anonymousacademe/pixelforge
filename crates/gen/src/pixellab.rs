@@ -1,12 +1,13 @@
-//! PixelLab (https://api.pixellab.ai/v2): images (pixen), characters (v3 + template animations),
-//! two-terrain tilesets, and animating a frame (PixMiniMax).
+//! PixelLab (https://api.pixellab.ai/v2): images (pixen; Pro and Pro Flash for better ones that
+//! can copy the look of a style picture), characters (v3 + template animations), two-terrain
+//! tilesets (standard or pro), and animating a frame (PixMiniMax).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use pixelforge_core::generate::convert::{self, Clips, WangTile};
-use pixelforge_core::generate::{Request, animation_tag, character_directions};
+use pixelforge_core::generate::{Quality, Request, animation_tag, character_directions};
 use pixelforge_core::pixelize::RgbaImage;
 use pixelforge_core::{Rgba, Sprite};
 use serde_json::{Value, json};
@@ -87,8 +88,55 @@ impl PixelLab {
         Ok(json!({"type": "base64", "base64": base64::engine::general_purpose::STANDARD.encode(bytes), "format": "png"}))
     }
 
-    fn image(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Image { prompt, width, height, view, outline, detail, transparent, seed, role } = req else { unreachable!() };
+    /// Pro (a set of candidates) and Pro Flash (one image), optionally copying the look of `style`.
+    fn better_image(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
+        let Request::Image { prompt, width, height, view, outline, detail, transparent, seed, quality, .. } = req else { unreachable!() };
+        // These models take no view, outline or detail settings: say them in words, and leave the
+        // look to the style picture when there is one.
+        let mut description = format!("{prompt}, {view} view");
+        if style.is_none() {
+            description = format!("{description}, {outline}, {detail}");
+        }
+        let mut body = json!({"description": description, "image_size": {"width": width, "height": height}, "no_background": transparent});
+        if let Some(st) = style {
+            body["style_image"] = json!({"image": Self::b64_png(st)?, "size": {"width": st.width, "height": st.height}});
+        } else if let Some(p) = palette {
+            body["target_palette"] = json!({"colors": p.iter().map(|c| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])).collect::<Vec<_>>()});
+        }
+        if let Some(sd) = seed {
+            body["seed"] = json!(sd);
+        }
+        let (path, what) = if *quality == Quality::Pro { ("/generate-image-v2", "candidates") } else { ("/create-image-pro-flash", "image") };
+        progress.say(&format!("Making the {what}"));
+        let r = self.t.post(path, &body)?;
+        let job = r["background_job_id"].as_str().ok_or_else(|| Error::Failed("PixelLab started no job".into()))?.to_string();
+        let done = self.wait(std::slice::from_ref(&job), what, progress)?;
+        let lr = &done[0]["last_response"];
+        let list: Vec<&Value> = match lr["images"].as_array() {
+            Some(a) => a.iter().collect(),
+            None => vec![&lr["image"]],
+        };
+        let imgs = list.into_iter().map(|v| self.image_of(v)).collect::<Result<Vec<_>>>()?;
+        if imgs.is_empty() {
+            return Err(Error::Failed("PixelLab sent no images".into()));
+        }
+        let sprites: Vec<Sprite> = imgs.iter().map(|i| convert::image_sprite(name, i, palette)).collect();
+        let best = crate::best_candidate(&sprites, req);
+        let sprite = sprites.into_iter().nth(best).expect("a candidate");
+        let candidates = if imgs.len() > 1 { imgs } else { Vec::new() };
+        let mut ids = json!({"job": job});
+        if !candidates.is_empty() {
+            ids["candidates"] = json!(candidates.len());
+            ids["picked"] = json!(best);
+        }
+        Ok(Generated { sprite, ids, candidates })
+    }
+
+    fn image(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
+        let Request::Image { prompt, width, height, view, outline, detail, transparent, seed, role, quality, .. } = req else { unreachable!() };
+        if !quality.is_standard() {
+            return self.better_image(req, name, palette, style, progress);
+        }
         // Buildings come out as isometric dioramas from the image model; PixelLab's map objects
         // draw them front-on, roof and front wall showing, standing on nothing.
         if role.as_deref() == Some("building") && *transparent && *width >= 32 && *height >= 32 {
@@ -105,7 +153,7 @@ impl PixelLab {
             let job = r["background_job_id"].as_str().ok_or_else(|| Error::Failed("PixelLab started no job".into()))?.to_string();
             let done = self.wait(std::slice::from_ref(&job), "building", progress)?;
             let img = self.image_of(&done[0]["last_response"]["image"])?;
-            return Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: json!({"object": r["object_id"], "job": job}) });
+            return Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: json!({"object": r["object_id"], "job": job}), candidates: Vec::new() });
         }
         let mut body = json!({
             "description": prompt, "image_size": {"width": width, "height": height},
@@ -117,7 +165,7 @@ impl PixelLab {
         progress.say("Making the image");
         let r = self.t.post("/create-image-pixen", &body)?;
         let img = self.image_of(&r["image"])?;
-        Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: json!({}) })
+        Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: json!({}), candidates: Vec::new() })
     }
 
     fn animate(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
@@ -145,16 +193,25 @@ impl PixelLab {
         // Use the source's own colours unless the project palette is set.
         let own: Vec<Rgba> = s.palette.clone();
         let pal = palette.or(Some(own.as_slice()));
-        Ok(Generated { sprite: convert::frames_sprite(name, &imgs, Some(tag), 120, pal), ids: json!({"job": job}) })
+        Ok(Generated { sprite: convert::frames_sprite(name, &imgs, Some(tag), 120, pal), ids: json!({"job": job}), candidates: Vec::new() })
     }
 
-    fn tileset(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
-        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, seed } = req else { unreachable!() };
+    fn tileset(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
+        let Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, seed, quality, .. } = req else { unreachable!() };
         let mut body = json!({
             "lower_description": painted, "upper_description": base,
             "tile_size": {"width": tile, "height": tile}, "transition_size": 0.0, "mode": "standard",
             "lower_walkable": painted_walkable, "upper_walkable": base_walkable,
         });
+        if *quality == Quality::Pro {
+            body["mode"] = json!("pro");
+            // PixelLab takes the colours from the style picture or a palette, not both.
+            match (style, palette) {
+                (Some(st), _) => body["style_image"] = Self::b64_png(st)?,
+                (None, Some(p)) => body["target_palette"] = json!({"colors": p.iter().map(|c| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])).collect::<Vec<_>>()}),
+                _ => {}
+            }
+        }
         // Adding to an existing tileset: make the new one on the same base terrain.
         let adding = match (into, source) {
             (Some(_), Some(s)) => Some(s),
@@ -206,7 +263,7 @@ impl PixelLab {
             Some(src) => convert::add_wang_terrain(src, terrain_name, &wang, !painted_walkable, palette)?,
             None => convert::wang_tileset(name, terrain_name, &wang, !base_walkable, !painted_walkable, palette)?,
         };
-        Ok(Generated { sprite: s, ids })
+        Ok(Generated { sprite: s, ids, candidates: Vec::new() })
     }
 
     fn character(&self, req: &Request, name: &str, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
@@ -281,7 +338,7 @@ impl PixelLab {
             clips.push((tag.clone(), per_dir));
         }
         let s = convert::character_sprite(name, &rotations, &clips, *directions, palette)?;
-        Ok(Generated { sprite: s, ids: json!({"character": cid}) })
+        Ok(Generated { sprite: s, ids: json!({"character": cid}), candidates: Vec::new() })
     }
 }
 
@@ -304,11 +361,11 @@ impl Provider for PixelLab {
         })
     }
 
-    fn generate(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, progress: &mut dyn Progress) -> Result<Generated> {
+    fn generate(&self, req: &Request, name: &str, source: Option<&Sprite>, palette: Option<&[Rgba]>, style: Option<&RgbaImage>, progress: &mut dyn Progress) -> Result<Generated> {
         match req {
-            Request::Image { .. } => self.image(req, name, palette, progress),
+            Request::Image { .. } => self.image(req, name, palette, style, progress),
             Request::Character { .. } => self.character(req, name, palette, progress),
-            Request::Tileset { .. } => self.tileset(req, name, source, palette, progress),
+            Request::Tileset { .. } => self.tileset(req, name, source, palette, style, progress),
             Request::Animate { .. } => self.animate(req, name, source, palette, progress),
         }
     }

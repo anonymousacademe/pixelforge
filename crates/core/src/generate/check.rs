@@ -70,7 +70,7 @@ mod tests {
     use crate::pixelize::RgbaImage;
 
     fn req() -> Request {
-        Request::Image { prompt: "x".into(), width: 32, height: 32, view: String::new(), outline: String::new(), detail: String::new(), transparent: true, role: None, seed: None }
+        Request::Image { prompt: "x".into(), width: 32, height: 32, view: String::new(), outline: String::new(), detail: String::new(), transparent: true, role: None, quality: Default::default(), style_from: vec![], seed: None }
     }
 
     fn with(f: impl Fn(usize, usize) -> bool) -> Sprite {

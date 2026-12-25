@@ -46,6 +46,64 @@ fn yes() -> bool {
     true
 }
 
+/// Which of the provider's models to use: the cheap one, or a better one that copies the look of
+/// reference assets (`style_from`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    /// PixelLab's standard models: about 1 generation.
+    #[default]
+    Standard,
+    /// One better image (PixelLab Pro Flash): 5–9 generations.
+    Flash,
+    /// A set of candidates to pick from (PixelLab Pro): 10–25 generations for the set; Pro
+    /// tilesets cost 15.
+    Pro,
+}
+
+impl Quality {
+    pub fn is_standard(&self) -> bool {
+        *self == Quality::Standard
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Quality::Standard => "standard",
+            Quality::Flash => "flash",
+            Quality::Pro => "pro",
+        }
+    }
+}
+
+/// What a PixelLab Pro image costs and how many candidates it returns, by canvas size (their
+/// published ladder, by the longer side).
+pub fn pro_image_cost(width: u32, height: u32) -> (f64, usize) {
+    match width.max(height) {
+        0..=32 => (10.0, 64),
+        33..=35 => (15.0, 49),
+        36..=41 => (15.0, 36),
+        42 => (15.0, 25),
+        43..=50 => (10.0, 25),
+        51..=64 => (10.0, 16),
+        65..=84 => (15.0, 9),
+        85 => (15.0, 16),
+        86..=128 => (10.0, 4),
+        129..=170 => (15.0, 4),
+        171..=256 => (10.0, 1),
+        257..=341 => (15.0, 1),
+        _ => (25.0, 1),
+    }
+}
+
+/// What a PixelLab Pro Flash image costs, by its longer side.
+pub fn flash_image_cost(width: u32, height: u32) -> f64 {
+    match width.max(height) {
+        0..=96 => 5.0,
+        97..=208 => 6.0,
+        _ => 9.0,
+    }
+}
+
 /// What to generate. Serialized into the result so it can be run again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -64,6 +122,11 @@ pub enum Request {
         /// words when it is sent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        #[serde(default, skip_serializing_if = "Quality::is_standard")]
+        quality: Quality,
+        /// Workspace assets whose look the result copies (better models only).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        style_from: Vec<String>,
         #[serde(default)]
         seed: Option<u64>,
     },
@@ -105,6 +168,10 @@ pub enum Request {
         /// Add the terrain to this existing tileset, on its base, instead of making a new one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         into: Option<String>,
+        #[serde(default, skip_serializing_if = "Quality::is_standard")]
+        quality: Quality,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        style_from: Vec<String>,
         #[serde(default)]
         seed: Option<u64>,
     },
@@ -175,13 +242,16 @@ impl Request {
     /// Estimated generations (PixelLab's published prices; the real cost is read back afterwards).
     pub fn estimate(&self) -> f64 {
         match self {
+            Request::Image { width, height, quality: Quality::Pro, .. } => pro_image_cost(*width, *height).0,
+            Request::Image { width, height, quality: Quality::Flash, .. } => flash_image_cost(*width, *height),
             Request::Image { width, height, .. } => ((*width as f64 * *height as f64) / 65536.0).ceil().max(1.0),
             Request::Character { size, directions, animations, frames, mirror_east, .. } => {
                 let create = 1.0 + ((*size as f64).powi(2) * 8.0 / 65536.0).ceil();
                 let dirs = character_directions(*directions, *mirror_east).len() as f64;
                 create + animations.len() as f64 * dirs * animation_cost(*frames)
             }
-            Request::Tileset { .. } => 1.0,
+            Request::Tileset { quality: Quality::Standard, .. } => 1.0,
+            Request::Tileset { .. } => 15.0,
             Request::Animate { frames, .. } => animation_cost(*frames),
         }
     }
@@ -190,9 +260,15 @@ impl Request {
     pub fn validate(&self) -> Result<()> {
         let bad = |m: String| Err(crate::Error::Invalid(m));
         match self {
-            Request::Image { prompt, width, height, .. } => {
+            Request::Image { prompt, width, height, quality, style_from, .. } => {
                 if prompt.trim().is_empty() {
                     return bad("describe the image".into());
+                }
+                if *quality == Quality::Flash && (*width > 256 || *height > 256) {
+                    return bad("flash images are at most 256×256".into());
+                }
+                if quality.is_standard() && !style_from.is_empty() {
+                    return bad("copying the look of other assets (style_from) needs flash or pro".into());
                 }
                 if *width < 16 || *height < 16 || width % 4 != 0 || height % 4 != 0 || width * height > 512 * 512 {
                     return bad("image size: each side at least 16 and divisible by 4, at most 512×512 in area".into());
@@ -218,9 +294,15 @@ impl Request {
                     return bad("animation frames: 4, 8, 12 or 16".into());
                 }
             }
-            Request::Tileset { base, painted, terrain_name, tile, into, .. } => {
+            Request::Tileset { base, painted, terrain_name, tile, into, quality, style_from, .. } => {
                 if (into.is_none() && base.trim().is_empty()) || painted.trim().is_empty() {
                     return bad("describe both terrains".into());
+                }
+                if *quality == Quality::Flash {
+                    return bad("tilesets are standard or pro".into());
+                }
+                if quality.is_standard() && !style_from.is_empty() {
+                    return bad("copying the look of other assets (style_from) needs a pro tileset".into());
                 }
                 crate::assets::check_name(terrain_name)?;
                 if ![16, 24, 32].contains(tile) {
@@ -402,9 +484,25 @@ mod tests {
         assert_eq!(character(4, &["walking", "idle breathing"], true).estimate(), 2.0 + 2.0 * 3.0);
         assert_eq!(character(4, &["walking"], false).estimate(), 2.0 + 4.0);
         assert_eq!(character(8, &["walking"], true).estimate(), 2.0 + 5.0);
-        let img = Request::Image { prompt: "chest".into(), width: 32, height: 32, view: VIEWS[1].into(), outline: OUTLINES[0].into(), detail: DETAILS[1].into(), transparent: true, role: None, seed: None };
+        let img = Request::Image { prompt: "chest".into(), width: 32, height: 32, view: VIEWS[1].into(), outline: OUTLINES[0].into(), detail: DETAILS[1].into(), transparent: true, role: None, quality: Quality::Standard, style_from: vec![], seed: None };
         assert_eq!(img.estimate(), 1.0);
         assert!(img.validate().is_ok());
+        let mut pro = img.clone();
+        if let Request::Image { quality, style_from, .. } = &mut pro {
+            *quality = Quality::Pro;
+            style_from.push("chest".into());
+        }
+        assert_eq!(pro.estimate(), 10.0);
+        assert!(pro.validate().is_ok());
+        assert_eq!(pro_image_cost(48, 48), (10.0, 25));
+        assert_eq!(flash_image_cost(32, 96), 5.0);
+        let v = serde_json::to_value(&pro).unwrap();
+        assert_eq!(v["quality"], "pro");
+        assert!(serde_json::to_value(&img).unwrap().get("quality").is_none(), "standard requests stay as they were");
+        if let Request::Image { quality, .. } = &mut pro {
+            *quality = Quality::Standard;
+        }
+        assert!(pro.validate().is_err(), "style_from needs a better model");
         assert_eq!(animation_cost(16), 2.0);
     }
 

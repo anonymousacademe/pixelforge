@@ -26,7 +26,7 @@ impl Provider for Fake {
     fn balance(&self) -> pixelforge_gen::Result<Balance> {
         Ok(Balance { generations: *self.left.lock().unwrap(), total: 2000.0, plan: "Fake plan".into(), usd: 0.0 })
     }
-    fn generate(&self, req: &Request, name: &str, _: Option<&Sprite>, palette: Option<&[Rgba]>, p: &mut dyn Progress) -> pixelforge_gen::Result<Generated> {
+    fn generate(&self, req: &Request, name: &str, _: Option<&Sprite>, palette: Option<&[Rgba]>, _: Option<&RgbaImage>, p: &mut dyn Progress) -> pixelforge_gen::Result<Generated> {
         p.say("Making it");
         self.calls.fetch_add(1, Ordering::Relaxed);
         *self.left.lock().unwrap() -= req.estimate();
@@ -36,7 +36,7 @@ impl Provider for Fake {
                 img.put(x, y, [200, 40, 40, 255]);
             }
         }
-        Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: serde_json::json!({}) })
+        Ok(Generated { sprite: convert::image_sprite(name, &img, palette), ids: serde_json::json!({}), candidates: Vec::new() })
     }
 }
 

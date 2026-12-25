@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
 use pixelforge_core::generate::style::Style;
-use pixelforge_core::generate::{CHARACTER_ANIMATIONS, DETAILS, OUTLINES, Request, Settings, VIEWS};
+use pixelforge_core::generate::{CHARACTER_ANIMATIONS, DETAILS, OUTLINES, Quality, Request, Settings, VIEWS};
 use pixelforge_gen::{Balance, PixelLab, Progress, Provider, Report};
 
 /// Makes the provider (the real PixelLab, or a fake in tests). Called on the worker thread.
@@ -78,6 +78,10 @@ pub struct Generate {
     pub base_solid: bool,
     /// Add the terrain to this existing tileset ("" makes a new one).
     pub into: String,
+    /// Standard, or one of PixelLab's better models (images and tilesets).
+    pub quality: Quality,
+    /// Workspace assets to copy the look of, comma-separated (better models only).
+    pub style_from: String,
     pub sprite: String,
     pub motion: String,
     pub tag: String,
@@ -130,6 +134,8 @@ impl Generate {
             painted_walkable: false,
             base_solid: false,
             into: String::new(),
+            quality: Quality::Standard,
+            style_from: String::new(),
             sprite: String::new(),
             motion: String::new(),
             tag: "idle".into(),
@@ -162,22 +168,32 @@ impl Generate {
     /// Fill the form from an earlier request (Regenerate / make a variation).
     pub fn load(&mut self, r: &Request) {
         match r.clone() {
-            Request::Image { prompt, width, height, view, outline, detail, transparent, role, .. } => {
+            Request::Image { prompt, width, height, view, outline, detail, transparent, role, quality, style_from, .. } => {
                 (self.mode, self.prompt, self.width, self.height, self.view, self.outline, self.detail, self.transparent) = (Mode::Image, prompt, width, height, view, outline, detail, transparent);
                 self.role = role.unwrap_or_default();
+                (self.quality, self.style_from) = (quality, style_from.join(", "));
             }
             Request::Character { prompt, size, view, outline, detail, directions, animations, frames, mirror_east, .. } => {
                 (self.mode, self.prompt, self.char_size, self.view, self.outline, self.detail, self.directions, self.frames, self.mirror_east) = (Mode::Character, prompt, size, view, outline, detail, directions, frames, mirror_east);
                 self.animations = CHARACTER_ANIMATIONS.iter().map(|(a, _)| animations.iter().any(|x| x == a)).collect();
             }
-            Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, .. } => {
+            Request::Tileset { base, painted, terrain_name, tile, base_walkable, painted_walkable, into, quality, style_from, .. } => {
                 (self.mode, self.base, self.painted, self.terrain_name, self.tile, self.base_solid, self.painted_walkable) = (Mode::Tileset, base, painted, terrain_name, tile, !base_walkable, painted_walkable);
                 self.into = into.unwrap_or_default();
+                (self.quality, self.style_from) = (quality, style_from.join(", "));
             }
             Request::Animate { sprite, frame, motion, tag, frames, .. } => {
                 (self.mode, self.sprite, self.source_frame, self.motion, self.tag, self.anim_frames) = (Mode::Animate, sprite, frame, motion, tag, frames);
             }
         }
+    }
+
+    /// The style references typed in, in order.
+    fn style_list(&self) -> Vec<String> {
+        if self.quality.is_standard() {
+            return Vec::new();
+        }
+        self.style_from.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()
     }
 
     pub fn request(&self) -> Request {
@@ -192,6 +208,8 @@ impl Generate {
                 detail: self.detail.clone(),
                 transparent: self.transparent,
                 role: (!self.role.is_empty()).then(|| self.role.clone()),
+                quality: self.quality,
+                style_from: self.style_list(),
                 seed,
             },
             Mode::Character => Request::Character {
@@ -214,6 +232,8 @@ impl Generate {
                 base_walkable: !self.base_solid,
                 painted_walkable: self.painted_walkable,
                 into: (!self.into.is_empty()).then(|| self.into.clone()),
+                quality: if self.quality == Quality::Flash { Quality::Pro } else { self.quality },
+                style_from: self.style_list(),
                 seed,
             },
             Mode::Animate => Request::Animate {
@@ -286,6 +306,48 @@ fn num_combo<T: PartialEq + Copy + std::fmt::Display>(ui: &mut egui::Ui, id: &st
 }
 
 /// Draw the dialog. `sprites` lists the workspace's sprites (for Animate).
+/// Model quality, and which assets to copy the look of.
+fn quality_rows(ui: &mut egui::Ui, g: &mut Generate, sprites: &[String], tilesets: &[String]) {
+    ui.label("Quality");
+    let options: &[(Quality, &str, &str)] = if g.mode == Mode::Image {
+        &[
+            (Quality::Standard, "standard", "PixelLab's quick model: about 1 generation"),
+            (Quality::Flash, "flash: one better image", "PixelLab Pro Flash: 5–9 generations for one image"),
+            (Quality::Pro, "pro: a set to pick from", "PixelLab Pro: 10–25 generations for a set of candidates (64 at 32 px); pick one in the Assets view"),
+        ]
+    } else {
+        &[(Quality::Standard, "standard", "About 1 generation"), (Quality::Pro, "pro", "PixelLab's pro tileset: 15 generations, better texture and edges")]
+    };
+    if g.mode == Mode::Tileset && g.quality == Quality::Flash {
+        g.quality = Quality::Pro;
+    }
+    let current = options.iter().find(|o| o.0 == g.quality).map_or("standard", |o| o.1);
+    egui::ComboBox::from_id_salt("gen-quality").selected_text(current).width(190.0).show_ui(ui, |ui| {
+        for (q, label, tip) in options {
+            ui.selectable_value(&mut g.quality, *q, *label).on_hover_text(*tip);
+        }
+    });
+    ui.end_row();
+    if !g.quality.is_standard() {
+        ui.label("Copy the look of");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut g.style_from).desired_width(190.0).hint_text("chest, hero"))
+                .on_hover_text("Assets already in the workspace whose colours, shading and outline the result copies (comma-separated). Flash uses the first one that fits its canvas.");
+            egui::ComboBox::from_id_salt("gen-style-add").selected_text("add").width(60.0).show_ui(ui, |ui| {
+                for n in sprites.iter().chain(tilesets) {
+                    if ui.selectable_label(false, n).clicked() {
+                        if !g.style_from.trim().is_empty() {
+                            g.style_from.push_str(", ");
+                        }
+                        g.style_from.push_str(n);
+                    }
+                }
+            });
+        });
+        ui.end_row();
+    }
+}
+
 pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String], tilesets: &[String]) -> Option<Outcome> {
     let now = ctx.input(|i| i.time);
     let mut out = None;
@@ -439,6 +501,9 @@ pub fn show(ctx: &egui::Context, g: &mut Generate, dir: &Path, sprites: &[String
                         num_combo(ui, "gen-aframes", &mut g.anim_frames, &[4, 8, 12, 16, 24, 32, 40]);
                         ui.end_row();
                     }
+                }
+                if matches!(g.mode, Mode::Image | Mode::Tileset) {
+                    quality_rows(ui, g, sprites, tilesets);
                 }
                 ui.label("Seed");
                 ui.add(egui::TextEdit::singleline(&mut g.seed).desired_width(100.0).hint_text("random"));

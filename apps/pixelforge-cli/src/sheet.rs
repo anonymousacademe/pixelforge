@@ -217,3 +217,29 @@ pub fn render(dir: &Path, assets: &[&Asset], scale: usize, out: &Path) -> Result
     img.save_png(out)?;
     Ok(())
 }
+
+/// The candidates of a generated asset, numbered, the picked one outlined, 8 to a row.
+pub fn candidates(pics: &[Image], picked: Option<usize>, scale: usize, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let (bg, card, ink, mark) = ([236, 228, 212, 255], [214, 204, 186, 255], [60, 44, 36, 255], [200, 60, 40, 255]);
+    let pad = 4 * scale;
+    let label = 7 * scale;
+    let cw = pics.iter().map(|i| i.width).max().unwrap_or(1) * scale + pad;
+    let ch = pics.iter().map(|i| i.height).max().unwrap_or(1) * scale + pad + label;
+    let cols = pics.len().clamp(1, 8);
+    let rows = pics.len().div_ceil(cols).max(1);
+    let (w, h) = (cols * cw + pad, rows * ch + pad);
+    let mut img = Image::new(w, h);
+    fill(&mut img, 0, 0, w, h, bg);
+    for (i, p) in pics.iter().enumerate() {
+        let (x, y) = (pad + (i % cols) * cw, pad + (i / cols) * ch);
+        text(&mut img, x, y, &i.to_string(), scale, if Some(i) == picked { mark } else { ink });
+        let top = y + label;
+        if Some(i) == picked {
+            fill(&mut img, x - 2 * scale, top - 2 * scale, p.width * scale + 4 * scale, p.height * scale + 4 * scale, mark);
+        }
+        fill(&mut img, x - scale, top - scale, p.width * scale + 2 * scale, p.height * scale + 2 * scale, card);
+        blit(&mut img, p, x, top, scale);
+    }
+    img.save_png(out)?;
+    Ok(())
+}

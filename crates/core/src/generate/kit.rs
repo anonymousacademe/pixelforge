@@ -25,8 +25,11 @@
 //! - terrain: `terrain <tileset> <terrain name> [walkable]: <painted description>` adds an
 //!   auto-tiling terrain to a tileset made earlier, on the same base
 //! - animate: `from=sprite` (required), `tag=idle`, `frames=8`
+//! - images and tilesets: `pro` uses PixelLab's better model (images: a set of candidates to pick
+//!   from, 10–25 generations; tilesets: 15), `flash` one better image (5–9). `style=a,b` copies the
+//!   look of assets already in the workspace (needs pro or flash).
 
-use super::{CHARACTER_ANIMATIONS, Request, style::Style};
+use super::{CHARACTER_ANIMATIONS, Quality, Request, style::Style};
 use crate::{Error, Result};
 
 /// One asset to make.
@@ -72,6 +75,19 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
         let flag = |f: &str| positional.iter().skip(1).any(|p| p.eq_ignore_ascii_case(f));
         let num = |k: &str, d: u32| -> Result<u32> { opts.get(k).map_or(Ok(d), |v| v.parse().map_err(|_| err(format!("{k} must be a number")))) };
         let seed = opts.get("seed").and_then(|s| s.parse().ok());
+        let quality = match (flag("pro"), flag("flash")) {
+            (true, true) => return Err(err("pick one of pro and flash".into())),
+            (true, _) => Quality::Pro,
+            (_, true) => Quality::Flash,
+            _ => Quality::Standard,
+        };
+        let style_from: Vec<String> = opts.get("style").map(|v| v.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+        if !style_from.is_empty() && !["image", "prop", "building", "item", "creature", "tileset", "terrain"].contains(&kind.as_str()) {
+            return Err(err("style= only works on images and tilesets".into()));
+        }
+        if !quality.is_standard() && !["image", "prop", "building", "item", "creature", "tileset", "terrain"].contains(&kind.as_str()) {
+            return Err(err("pro and flash only work on images and tilesets".into()));
+        }
         let request = match kind.as_str() {
             "image" | "prop" | "building" | "item" | "creature" => {
                 let role = (kind != "image").then(|| kind.clone());
@@ -97,7 +113,7 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                         }
                     },
                 };
-                Request::Image { prompt: desc, width, height, view, outline: style.outline.clone(), detail: style.detail.clone(), transparent: !flag("opaque"), role, seed }
+                Request::Image { prompt: desc, width, height, view, outline: style.outline.clone(), detail: style.detail.clone(), transparent: !flag("opaque"), role, quality, style_from, seed }
             }
             "character" => {
                 let anims = opts.get("anims").map_or("walk,idle", String::as_str);
@@ -130,12 +146,14 @@ pub fn parse(text: &str, style: &Style) -> Result<Vec<Entry>> {
                     base_walkable: !flag("solid"),
                     painted_walkable: flag("walkable"),
                     into: None,
+                    quality,
+                    style_from,
                     seed,
                 }
             }
             "terrain" => {
                 let terrain_name = positional.get(1).cloned().ok_or_else(|| err("expected `terrain <tileset> <terrain name>: description`".into()))?;
-                Request::Tileset { base: String::new(), painted: desc, terrain_name, tile: style.tile, base_walkable: true, painted_walkable: flag("walkable"), into: Some(name.clone()), seed }
+                Request::Tileset { base: String::new(), painted: desc, terrain_name, tile: style.tile, base_walkable: true, painted_walkable: flag("walkable"), into: Some(name.clone()), quality, style_from, seed }
             }
             "animate" => {
                 let sprite = opts.get("from").cloned().ok_or_else(|| err("say which sprite to animate with from=...".into()))?;
@@ -198,6 +216,21 @@ mod tests {
         let e = parse("prop rock: rock", &custom).unwrap();
         assert!(matches!(&e[0].request, Request::Image { width: 64, .. }));
         assert!(matches!(custom.apply(&e[0].request), Request::Image { prompt, .. } if prompt == "rock, tiny"));
+    }
+
+    #[test]
+    fn pro_flash_and_style_references() {
+        let s = Style::default();
+        let e = parse("prop bones pro style=chest,altar: bones\nitem key flash style=chest: key\ntileset g pro style=altar terrain=lava: floor / lava\nprop rock: rock", &s).unwrap();
+        assert!(matches!(&e[0].request, Request::Image { quality: Quality::Pro, style_from, .. } if style_from == &["chest", "altar"]));
+        assert!(matches!(&e[1].request, Request::Image { quality: Quality::Flash, .. }));
+        assert!(matches!(&e[2].request, Request::Tileset { quality: Quality::Pro, style_from, .. } if style_from == &["altar"]));
+        assert!(matches!(&e[3].request, Request::Image { quality: Quality::Standard, .. }));
+        assert_eq!(e[0].request.estimate(), 10.0);
+        assert_eq!(e[2].request.estimate(), 15.0);
+        assert!(parse("prop rock style=chest: rock", &s).unwrap_err().to_string().contains("needs flash or pro"));
+        assert!(parse("tileset g flash terrain=x: a / b", &s).is_err());
+        assert!(parse("character c pro: knight", &s).is_err());
     }
 
     #[test]
